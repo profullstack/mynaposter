@@ -18,6 +18,7 @@ import { composeScreenshot, loginScreenshot } from "./screens.ts";
 import { renderHandoffPage } from "./handoff-page.ts";
 import { renderConnectPage } from "./connect-page.ts";
 import { renderDashboardPage } from "./dashboard-page.ts";
+import { renderStudioPage } from "./studio-page.ts";
 import { versionAssets, hashFile } from "./asset-version.ts";
 import { footerHtml, descriptor } from "@profullstack/footer";
 
@@ -412,6 +413,36 @@ const dashboardVersion = createHash("sha256")
   .slice(0, 10);
 writeFileSync(join(out, "dashboard.html"), renderDashboardPage("/api", dashboardVersion));
 
+// Myna Studio, the multi-user social scheduler: /studio/ here and on crawlproof.com,
+// which proxies /studio/* to this server. Everything the page loads lives under
+// /studio/ for that reason, the fleet footer rules included (no /site.css there).
+// One shell per host: its own name, canonical URL and footer; server.ts picks
+// by the x-studio-origin header the crawlproof proxy sets.
+{
+  const dir = join(out, "studio");
+  mkdirSync(dir, { recursive: true });
+  const footerRules = readFileSync(join(root, "assets", "site.css"), "utf8")
+    .split("\n")
+    .filter((line) => line.startsWith(".pfs-footer"))
+    .join("\n");
+  writeFileSync(join(dir, "app.css"), `${readFileSync(join(root, "assets", "studio.css"), "utf8")}\n/* fleet footer (@profullstack/footer, css:false) */\n${footerRules}\n`);
+  copyFileSync(join(root, "assets", "studio.js"), join(dir, "app.js"));
+  copyFileSync(join(root, "assets", "brand", "myna-mark.svg"), join(dir, "mark.svg"));
+  const studioFooter = async (site: string) =>
+    await footerHtml({
+      site,
+      links: [
+        { label: "Privacy Policy", href: "https://mynaposter.com/privacy" },
+        { label: "Terms of Service", href: "https://mynaposter.com/terms" },
+        { label: "Built on myna", href: "https://mynaposter.com" },
+        { label: "Paid with c0mpute", href: "https://c0mpute.com" },
+      ],
+      css: false,
+    });
+  writeFileSync(join(dir, "index.html"), renderStudioPage({ origin: "https://mynaposter.com", name: "Myna Studio", footer: await studioFooter("https://mynaposter.com/") }));
+  writeFileSync(join(dir, "index.crawlproof.html"), renderStudioPage({ origin: "https://crawlproof.com", name: "CrawlProof Social", footer: await studioFooter("https://crawlproof.com/") }));
+}
+
 // OpenConnection (https://logicsrc.com/openconnection): where a person makes
 // the setup token an app such as DefPromo asks for, and revokes an app.
 writeFileSync(join(out, "connect.html"), renderConnectPage(cloud.DEFAULT_SERVER));
@@ -427,6 +458,7 @@ writeFileSync(
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
   <url><loc>https://mynaposter.com/</loc><changefreq>weekly</changefreq><priority>1.0</priority></url>
   <url><loc>https://mynaposter.com/pricing</loc><changefreq>monthly</changefreq><priority>0.8</priority></url>
+  <url><loc>https://mynaposter.com/studio/</loc><changefreq>weekly</changefreq><priority>0.9</priority></url>
 </urlset>
 `,
 );

@@ -86,9 +86,21 @@ const server = Bun.serve({
     const api = apiPath(url.pathname);
     if (api !== null) return forward(request, api);
 
+    // Myna Studio lives under /studio/ (relative to nothing: every path in it is
+    // absolute under /studio/, which crawlproof.com proxies here unchanged).
+    if (url.pathname === "/studio") {
+      return new Response(null, { status: 301, headers: { location: "/studio/", "cache-control": "public, max-age=3600" } });
+    }
+    let studioShell: string | null = null;
+    if (url.pathname === "/studio/" || url.pathname === "/studio/index.html") {
+      const crawlproof = (request.headers.get("x-studio-origin") ?? "") === "https://crawlproof.com";
+      const shell = join(root, "studio", crawlproof ? "index.crawlproof.html" : "index.html");
+      if (existsSync(shell)) studioShell = shell;
+    }
+
     // A hand-off card is one page for every id: the shell is static, the
     // card is read from the API once the page is open.
-    const file = handoffPath(url.pathname) ? join(root, "handoff", "index.html") : resolve(url.pathname);
+    const file = studioShell ?? (handoffPath(url.pathname) ? join(root, "handoff", "index.html") : resolve(url.pathname));
 
     if (!file) {
       const notFound = join(root, "404.html");

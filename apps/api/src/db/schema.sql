@@ -477,3 +477,108 @@ CREATE TABLE IF NOT EXISTS webhook_deliveries (
 CREATE INDEX IF NOT EXISTS webhook_deliveries_due ON webhook_deliveries(status, next_at);
 
 CREATE INDEX IF NOT EXISTS webhook_deliveries_endpoint ON webhook_deliveries(endpoint_id, created_at);
+
+-- Myna Studio: the multi-user social scheduler (apps/api/src/studio). People
+-- sign in with c0mpute (bound to their CoinPay subject there; keyed here on the
+-- c0mpute user id, never an email). Secrets are sealed with MYNA_STUDIO_KEY.
+CREATE TABLE IF NOT EXISTS studio_users (
+  id TEXT PRIMARY KEY,
+  c0mpute_id TEXT NOT NULL UNIQUE,
+  name TEXT NOT NULL,
+  token_sealed TEXT NOT NULL,
+  scope TEXT NOT NULL DEFAULT '',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  seen_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS studio_sessions (
+  token_hash TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES studio_users(id) ON DELETE CASCADE,
+  expires_at TIMESTAMPTZ NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS studio_workspaces (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  owner_id TEXT NOT NULL REFERENCES studio_users(id),
+  plan TEXT NOT NULL DEFAULT 'free',
+  plan_until TIMESTAMPTZ,
+  approvals BOOLEAN NOT NULL DEFAULT false,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS studio_members (
+  workspace_id TEXT NOT NULL REFERENCES studio_workspaces(id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL REFERENCES studio_users(id) ON DELETE CASCADE,
+  role TEXT NOT NULL,
+  added_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (workspace_id, user_id)
+);
+
+CREATE TABLE IF NOT EXISTS studio_invites (
+  code_hash TEXT PRIMARY KEY,
+  workspace_id TEXT NOT NULL REFERENCES studio_workspaces(id) ON DELETE CASCADE,
+  role TEXT NOT NULL,
+  created_by TEXT NOT NULL,
+  expires_at TIMESTAMPTZ NOT NULL,
+  used_by TEXT,
+  used_at TIMESTAMPTZ
+);
+
+CREATE TABLE IF NOT EXISTS studio_channels (
+  id TEXT PRIMARY KEY,
+  workspace_id TEXT NOT NULL REFERENCES studio_workspaces(id) ON DELETE CASCADE,
+  network TEXT NOT NULL,
+  handle TEXT NOT NULL,
+  display_name TEXT,
+  creds_sealed TEXT NOT NULL,
+  meta JSONB NOT NULL DEFAULT '{}'::jsonb,
+  added_by TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS studio_channels_ws ON studio_channels(workspace_id);
+
+CREATE TABLE IF NOT EXISTS studio_posts (
+  id TEXT PRIMARY KEY,
+  workspace_id TEXT NOT NULL REFERENCES studio_workspaces(id) ON DELETE CASCADE,
+  author_id TEXT NOT NULL,
+  text TEXT NOT NULL,
+  title TEXT,
+  status TEXT NOT NULL,
+  scheduled_for TIMESTAMPTZ,
+  approved_by TEXT,
+  approved_at TIMESTAMPTZ,
+  note TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  sent_at TIMESTAMPTZ
+);
+
+CREATE INDEX IF NOT EXISTS studio_posts_ws_time ON studio_posts(workspace_id, scheduled_for);
+CREATE INDEX IF NOT EXISTS studio_posts_due ON studio_posts(status, scheduled_for);
+
+CREATE TABLE IF NOT EXISTS studio_post_targets (
+  post_id TEXT NOT NULL REFERENCES studio_posts(id) ON DELETE CASCADE,
+  channel_id TEXT NOT NULL REFERENCES studio_channels(id) ON DELETE CASCADE,
+  status TEXT NOT NULL DEFAULT 'waiting',
+  url TEXT,
+  remote_id TEXT,
+  error TEXT,
+  sent_at TIMESTAMPTZ,
+  likes INTEGER,
+  reposts INTEGER,
+  replies INTEGER,
+  stats_at TIMESTAMPTZ,
+  PRIMARY KEY (post_id, channel_id)
+);
+
+CREATE TABLE IF NOT EXISTS studio_charges (
+  idem_key TEXT PRIMARY KEY,
+  workspace_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  plan TEXT NOT NULL,
+  cost_usd NUMERIC NOT NULL,
+  outcome TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
