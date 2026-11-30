@@ -368,7 +368,14 @@ function openComposer(post, day) {
       try {
         const nets = [...new Set(state.channels.filter((c) => picked.has(c.id)).map((c) => c.network))];
         const r = await wsApi("/ai/write", { method: "POST", body: { brief: brief.value || text.value, tone: tone.value, networks: nets } });
-        aiOut.replaceChildren(...r.drafts.map((d) => h("div", { class: "draft" }, d, h("div", {}, h("button", { type: "button", onclick: () => ((text.value = d), update()) }, "Use this")))));
+        const by =
+          r.billed && r.billed.by === "fallback"
+            ? `Written by ${r.provider} ${r.model} (the c0mpute network was busy); $${Number(r.billed.chargedUsd).toFixed(6)} charged to your c0mpute balance (2x its cost).`
+            : `Written on the c0mpute network${r.model ? ` (${r.model})` : ""}; billed at network rates.`;
+        aiOut.replaceChildren(
+          h("p", { class: "muted small" }, by),
+          ...r.drafts.map((d) => h("div", { class: "draft" }, d, h("div", {}, h("button", { type: "button", onclick: () => ((text.value = d), update()) }, "Use this")))),
+        );
       } catch (e) {
         aiOut.replaceChildren(h("p", { class: "notice" }, e.message), e.message.includes("balance") ? h("a", { href: `${state.me.c0mputeUrl}/checkout`, target: "_blank", rel: "noopener" }, "Top up your c0mpute balance") : null);
       } finally {
@@ -376,7 +383,7 @@ function openComposer(post, day) {
       }
     },
   }, "Write 3 drafts with AI");
-  const ai = readOnly ? null : h("div", { class: "ai" }, h("b", {}, "AI writer"), h("p", { class: "muted small" }, "Runs on the c0mpute network, billed per draft to your c0mpute balance at network rates."), h("div", { class: "row" }, h("div", { class: "grow" }, brief), h("div", { class: "grow" }, tone), aiBtn), aiOut);
+  const ai = readOnly ? null : h("div", { class: "ai" }, h("b", {}, "AI writer"), h("p", { class: "muted small" }, "Runs on the c0mpute network, billed per draft to your c0mpute balance at network rates. If the network is busy, OpenAI or Anthropic writes it and you pay 2x their cost; each answer says which."), h("div", { class: "row" }, h("div", { class: "grow" }, brief), h("div", { class: "grow" }, tone), aiBtn), aiOut);
 
   const err = h("p", { class: "notice", hidden: true });
   const save = (mode) => async () => {
