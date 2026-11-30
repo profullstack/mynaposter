@@ -32,6 +32,9 @@ const OAUTH_DISCOVERY = /^\/\.well-known\/(oauth-protected-resource|oauth-author
 
 export function apiPath(pathname: string): string | null {
   if (OAUTH_DISCOVERY.test(pathname)) return pathname;
+  // Myna Studio's API sits under the studio's own prefix, /studio/api/*, so a
+  // host that proxies only /studio/* (crawlproof.com) reaches it too.
+  if (pathname === "/studio/api" || pathname.startsWith("/studio/api/")) return `/v1/studio${pathname.slice("/studio/api".length) || "/"}`;
   if (pathname !== "/api" && !pathname.startsWith("/api/")) return null;
   if (SITE_CALLBACK.test(pathname)) return null;
   const rest = pathname.slice("/api".length) || "/";

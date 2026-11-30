@@ -43,6 +43,9 @@ import * as credits from "./credits.ts";
 import { store as synconfigStore } from "./synconfig.ts";
 import { handleGet as synconfigGet, handlePut as synconfigPut, handleRevisions as synconfigRevisions } from "@profullstack/synconfig/server";
 import { VERSION, emailQueueStartupProblems } from "@profullstack/myna-core";
+import { studioRoutes } from "./studio/routes.ts";
+import { startSender } from "./studio/sender.ts";
+import { studioKey } from "./studio/crypto.ts";
 
 const app = new Hono();
 
@@ -73,7 +76,7 @@ app.use("/v1/*", async (context, next) => {
   if (context.req.method === "POST" && /^\/v1\/callbacks\/porkbun(\/[^/]+)?\/?$/.test(path)) return next();
   // CoinPay deliveries authenticate by their own HMAC signature (credits.ts).
   if (context.req.method === "POST" && path === "/v1/callbacks/coinpay") return next();
-  if (path.startsWith("/v1/cloud") || path.startsWith("/v1/oauth") || path.startsWith("/v1/reshare") || path.startsWith("/v1/atproto") || path.startsWith("/v1/handoff") || path.startsWith("/v1/newsletter") || path.startsWith("/v1/mail") || path.startsWith("/v1/synconfig") || path.startsWith("/v1/syncfg") || path.startsWith("/v1/openconnection") || path.startsWith("/v1/webhooks") || path === "/v1/events") return next();
+  if (path.startsWith("/v1/cloud") || path.startsWith("/v1/oauth") || path.startsWith("/v1/reshare") || path.startsWith("/v1/atproto") || path.startsWith("/v1/handoff") || path.startsWith("/v1/newsletter") || path.startsWith("/v1/mail") || path.startsWith("/v1/synconfig") || path.startsWith("/v1/syncfg") || path.startsWith("/v1/openconnection") || path.startsWith("/v1/webhooks") || path.startsWith("/v1/studio") || path === "/v1/events") return next();
 
   const expected = process.env.MYNA_API_TOKEN;
   const isRead = context.req.method === "GET";
@@ -1326,6 +1329,9 @@ app.post("/v1/events", async (context) => {
   }
 });
 
+// Myna Studio: the multi-user social scheduler (studio/routes.ts), with its own auth.
+app.route("/v1/studio", studioRoutes);
+
 app.notFound((context) => context.json({ ok: false, error: "Not found" }, 404));
 
 const port = Number(process.env.PORT ?? 8787);
@@ -1342,6 +1348,16 @@ if (process.env.MYNA_SCHEDULER === "1") {
     for (const run of runs) console.log(`scheduler ${run.post.id}: ${run.results.filter((r) => r.ok).length}/${run.results.length}`);
   });
   console.log("Scheduler on.");
+}
+
+// Myna Studio's sender: due posts out through myna's adapters, every 30 s.
+// On wherever the studio is configured (database + MYNA_STUDIO_KEY); MYNA_STUDIO_SENDER=0 turns it off.
+{
+  const key = studioKey();
+  if (hasDatabase() && key && process.env.MYNA_STUDIO_SENDER !== "0") {
+    startSender(key, Number(process.env.MYNA_STUDIO_SENDER_INTERVAL ?? 30) * 1000);
+    console.log("Studio sender on.");
+  }
 }
 
 // Drain due webhook deliveries every few seconds, once per process.
