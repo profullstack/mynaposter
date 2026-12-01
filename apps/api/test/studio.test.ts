@@ -169,12 +169,23 @@ describe("c0mpute client", () => {
     await expect(c0.me(dead, "t")).rejects.toBeInstanceOf(c0.C0mputeAuthError);
   });
 
-  test("AI writing calls the c0mpute chat API with model auto", async () => {
+  test("AI writing calls c0mpute's c0mpute-first AI endpoint and reports who wrote it", async () => {
     const seen: Array<{ url: string; init?: RequestInit }> = [];
-    const cfg = { ...c0.c0mputeConfig({}), fetchImpl: fake(200, { choices: [{ message: { content: "one\n---\ntwo" } }] }, seen) };
-    expect(await c0.complete(cfg, "t", "sys", "user")).toBe("one\n---\ntwo");
-    expect(seen[0]!.url).toBe("https://c0mpute.com/v1/chat/completions");
-    expect(JSON.parse(String(seen[0]!.init!.body)).model).toBe("auto");
+    const cfg = { ...c0.c0mputeConfig({}), fetchImpl: fake(200, { text: "one\n---\ntwo", provider: "c0mpute", model: "qwen3:4b", billed: { by: "network", cost_usd: 0, charged_usd: 0, line: null } }, seen) };
+    const w = await c0.complete(cfg, "t", "sys", "user", { idemKey: "studio-w1-x" });
+    expect(w).toEqual({ text: "one\n---\ntwo", provider: "c0mpute", model: "qwen3:4b", billed: { by: "network", costUsd: 0, chargedUsd: 0, line: null } });
+    expect(seen[0]!.url).toBe("https://c0mpute.com/api/v1/ai/text");
+    const sent = JSON.parse(String(seen[0]!.init!.body));
+    expect(sent).toMatchObject({ app: "myna-studio", idem_key: "studio-w1-x", max_tokens: 900 });
+    expect(sent.messages.map((m: { role: string }) => m.role)).toEqual(["system", "user"]);
+  });
+
+  test("a fallback draft carries the provider and the 2x charge", async () => {
+    const line = "fallback: anthropic claude-haiku-5-5, 1500 tokens (1000 in, 500 out) at list price, $0.000350";
+    const cfg = { ...c0.c0mputeConfig({}), fetchImpl: fake(200, { text: "a", provider: "anthropic", model: "claude-haiku-5-5", billed: { by: "fallback", cost_usd: 0.00035, charged_usd: 0.0007, line } }) };
+    expect(await c0.complete(cfg, "t", "sys", "user")).toMatchObject({ provider: "anthropic", billed: { by: "fallback", costUsd: 0.00035, chargedUsd: 0.0007, line } });
+    const broke = { ...c0.c0mputeConfig({}), fetchImpl: fake(402, { error: { code: "insufficient_balance", message: "top up" } }) };
+    await expect(c0.complete(broke, "t", "s", "u")).rejects.toThrow("balance is empty");
   });
 });
 

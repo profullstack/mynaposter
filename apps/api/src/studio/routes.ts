@@ -347,7 +347,12 @@ ws.delete(
 ws.get("/analytics", route(async (c) => ({ analytics: await store.analytics(c.get("m").workspace.id, Math.min(90, Math.max(1, Number(c.req.query("days") ?? 30) || 30))) })));
 ws.post("/analytics/refresh", route(async (c) => ({ refreshed: await refreshStats(c.get("m").workspace.id, c.get("key")) })));
 
-/** AI writer: drafts on the c0mpute network, billed to the signed-in person's balance at c0mpute's rates. */
+/**
+ * AI writer: drafts on the c0mpute network first, billed to the signed-in
+ * person's balance at the network's rates; when no node starts in time c0mpute
+ * has OpenAI or Anthropic write them and charges 2x that provider's cost. The
+ * answer says who wrote it.
+ */
 ws.post(
   "/ai/write",
   route(async (c) => {
@@ -365,13 +370,13 @@ ws.post(
     const system =
       "You write social media posts for a small business or an independent creator. Plain, specific, no hype, no emoji unless asked, no em dashes, no hashtags unless asked. Each draft must stand on its own. Answer with exactly three drafts separated by a line containing only ---. No preamble, no numbering, no commentary.";
     const prompt = `What the post is about:\n${brief}\n\n${tone ? `Tone: ${tone}\n` : ""}${limits.length ? `It goes to: ${limits.join("; ")}. Keep every draft under the smallest limit.\n` : ""}`;
-    const text = await c0.complete(cfg(), tokenOf(c as unknown as Context<Vars>), system, prompt);
-    const drafts = text
+    const written = await c0.complete(cfg(), tokenOf(c as unknown as Context<Vars>), system, prompt, { idemKey: `studio-${m.workspace.id}-${randomId()}`.slice(0, 100) });
+    const drafts = written.text
       .split(/\n\s*-{3,}\s*\n/)
       .map((d) => d.trim().replace(/—/g, ", "))
       .filter(Boolean)
       .slice(0, 3);
-    return { drafts };
+    return { drafts, provider: written.provider, model: written.model, billed: written.billed };
   }),
 );
 

@@ -7,8 +7,12 @@
  *    email, so nobody can claim an account by typing an address.
  *  - plan charges (/api/v1/billing/charge, kind "social.plan"): a 30-day plan
  *    taken from their compute balance, idempotent on our key.
- *  - AI writing (/v1/chat/completions, model "auto"): drafts run on the c0mpute
- *    network and are billed to their balance at c0mpute's own rates.
+ *  - AI writing (/api/v1/ai/text): drafts run on the c0mpute network first and
+ *    are billed to their balance at the network's rates. When no node starts
+ *    writing within about 20 seconds, c0mpute has OpenAI or Anthropic write it
+ *    (@profullstack/ai-providers on c0mpute.com, where the paid keys live) and
+ *    charges their balance 2x that provider's list-price cost, idempotent on
+ *    our idem_key. The answer says which provider wrote it and what was charged.
  *
  * Every call takes `fetchImpl` so tests never touch the network.
  */
@@ -126,20 +130,30 @@ export async function charge(
   return { error: String(err.message ?? `c0mpute billing answered ${r.status}`), status: r.status >= 500 ? 503 : 400 };
 }
 
-/** One completion on the c0mpute network, billed to the person. */
-export async function complete(cfg: C0mputeConfig, token: string, system: string, user: string, maxTokens = 900): Promise<string> {
-  const r = await (cfg.fetchImpl ?? fetch)(`${cfg.base}/v1/chat/completions`, {
+export interface Written {
+  text: string;
+  /** "c0mpute", or the paid fallback that wrote it ("openai", "anthropic"). */
+  provider: string;
+  model: string;
+  /** network: the c0mpute network billed its tokens. fallback: charged 2x the provider's list-price cost. */
+  billed: { by: "network" | "fallback"; costUsd: number; chargedUsd: number; line: string | null };
+}
+
+/** One completion: c0mpute first, a paid fallback when the network is too slow; billed to the person either way. */
+export async function complete(cfg: C0mputeConfig, token: string, system: string, user: string, opts: { maxTokens?: number; idemKey?: string } = {}): Promise<Written> {
+  const r = await (cfg.fetchImpl ?? fetch)(`${cfg.base}/api/v1/ai/text`, {
     method: "POST",
     headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
     body: JSON.stringify({
-      model: "auto",
-      max_tokens: maxTokens,
+      max_tokens: opts.maxTokens ?? 900,
       messages: [
         { role: "system", content: system },
         { role: "user", content: user },
       ],
+      app: "myna-studio",
+      ...(opts.idemKey ? { idem_key: opts.idemKey } : {}),
     }),
-    signal: AbortSignal.timeout(180_000),
+    signal: AbortSignal.timeout(300_000),
   });
   const data = (await r.json().catch(() => ({}))) as Record<string, unknown>;
   if (r.status === 402) throw new Error("Your c0mpute balance is empty. Top it up to keep writing with AI.");
@@ -148,8 +162,18 @@ export async function complete(cfg: C0mputeConfig, token: string, system: string
     const msg = typeof err === "string" ? err : String(err?.message ?? `c0mpute answered ${r.status}`);
     throw new Error(msg);
   }
-  const choices = data.choices as Array<{ message?: { content?: string } }> | undefined;
-  const text = choices?.[0]?.message?.content ?? "";
+  const text = typeof data.text === "string" ? data.text : "";
   if (!text.trim()) throw new Error("c0mpute returned an empty draft; try again.");
-  return text.trim();
+  const billed = (data.billed ?? {}) as Record<string, unknown>;
+  return {
+    text: text.trim(),
+    provider: typeof data.provider === "string" ? data.provider : "c0mpute",
+    model: typeof data.model === "string" ? data.model : "auto",
+    billed: {
+      by: billed.by === "fallback" ? "fallback" : "network",
+      costUsd: Number(billed.cost_usd) || 0,
+      chargedUsd: Number(billed.charged_usd) || 0,
+      line: typeof billed.line === "string" ? billed.line : null,
+    },
+  };
 }
