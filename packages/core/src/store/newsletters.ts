@@ -237,8 +237,8 @@ export type NewsletterPatch = Partial<Omit<NewsletterInput, "id">> & { draft?: b
 /** Validate operator-supplied layout HTML before it is saved into Myna's issue store. */
 export function normalizeEmailVariants(value: unknown): NewsletterEmailVariant[] {
   if (value === undefined || value === null) return [];
-  if (!Array.isArray(value) || value.length < 2 || value.length > 4)
-    throw new Error("Email variants must be an array of two to four layouts.");
+  if (!Array.isArray(value) || value.length < 1 || value.length > 4)
+    throw new Error("Email variants must be an array of one to four layouts.");
   const seen = new Set<string>();
   return value.map((raw, index) => {
     if (!raw || typeof raw !== "object") throw new Error(`Email variant ${index + 1} is not an object.`);
