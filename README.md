@@ -1430,7 +1430,7 @@ myna newsletter cta list | add "<label>" <url> | rm "<label>"   [--set name]
   body marks where the button goes; without it the CTA goes last, before the
   footer. `create` uses the `default` set unless `--cta-set <name>` or
   `--cta-set none`.
-- **Email layouts.** A trusted local workflow can pass two to four rendered HTML
+- **Email layouts.** A trusted local workflow can pass one to four rendered HTML
   fragments in a JSON file with `--email-variants layouts.json`. Each row has
   `id`, `name`, `html`, and `text`. Myna keeps the sender, standard footer,
   unsubscribe link and headers, then deterministically assigns each person one

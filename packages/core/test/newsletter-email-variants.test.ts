@@ -22,9 +22,10 @@ afterEach(() => {
   delete process.env.MYNA_HOME;
 });
 
-test("validates two to four safe, uniquely named email layouts", () => {
+test("validates one to four safe, uniquely named email layouts", () => {
   expect(normalizeEmailVariants(layouts)).toHaveLength(3);
-  expect(() => normalizeEmailVariants([layouts[0]])).toThrow(/two to four/);
+  expect(normalizeEmailVariants([layouts[0]!])).toHaveLength(1);
+  expect(() => normalizeEmailVariants([])).toThrow(/one to four/);
   expect(() => normalizeEmailVariants([layouts[0], { ...layouts[1], id: "editorial" }])).toThrow(/unique/);
   expect(() => normalizeEmailVariants([layouts[0], { ...layouts[1], html: '<img src="x" onerror="alert(1)">' }])).toThrow(/unsafe HTML/);
 });
@@ -38,6 +39,8 @@ test("stores body layouts as deterministic per-recipient arms", () => {
     ["C", "brief"],
   ]);
   expect(variantIndex(issue.id, "Ada@example.com", 3)).toBe(variantIndex(issue.id, "ada@example.com", 3));
+  const selected = createNewsletter({ subject: "AI News Daily", body: "plain text fallback", list: "ai-users", emailVariants: [layouts[1]!] });
+  expect(variantsFor(selected).map((variant) => variant.emailVariant?.id)).toEqual(["signal"]);
   expect(() => createNewsletter({
     subject: "Bad combination",
     body: "body",
