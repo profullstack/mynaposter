@@ -52,9 +52,9 @@ import {
   claimOptChange,
   contactForToken,
   readNewsletters,
-  recordDelivery,
+  recordDeliveries,
   requireNewsletter,
-  tokenFor,
+  tokensFor,
   writeNewsletters,
   type Delivery,
   type Newsletter,
@@ -898,15 +898,28 @@ async function sendNewsletterUnlocked(id: string, options: SendNewsletterOptions
     const from = senderFrom(sender);
     const link = await hostedLink();
     type Prepared = { contact: Contact; to: string; variant: Variant; msgId: string; message: MailMessage; tag: Pick<Delivery, "msgId" | "variant" | "subjectKey" | "cta"> };
+    // Every token in one read of newsletters.json, not one read per recipient.
+    const tokens = tokensFor(batch.map((contact) => contact.id));
     const prepared: Prepared[] = batch.map((contact) => {
       const to = contact.email as string;
       const variant = variantOf(contact);
-      const { message, msgId } = messageFor(to, variant, tokenFor(contact.id), link, from, "", productOf(contact));
+      const { message, msgId } = messageFor(to, variant, tokens.get(contact.id) as string, link, from, "", productOf(contact));
       const tag: Prepared["tag"] = { msgId, variant: variant.key, subjectKey: variant.subjectKey, ...(variant.cta ? { cta: variant.cta.label } : {}) };
       return { contact, to, variant, msgId, message: { ...message, to: [to], dedupeKey: `newsletter:${newsletter.id}:${contact.id}` }, tag };
     });
     let stopped = false;
     let reached = 0;
+    // The ledger and the sent log are written once per provider call, not once
+    // per recipient: each write re-serializes the whole file, and a hundred of
+    // them between two calls left the provider's connection idle long enough
+    // to be closed. `flush` runs after every call's results are in (from
+    // `stop`, which sendEach asks right after them) and once more at the end.
+    const outcomes: Array<readonly [string, Delivery]> = [];
+    const sentLog: Parameters<typeof recordSent>[0] = [];
+    const flush = () => {
+      if (outcomes.length) recordDeliveries(newsletter.id, outcomes.splice(0));
+      if (sentLog.length) recordSent(sentLog.splice(0));
+    };
     await sendEach(
       sender,
       prepared.map((entry) => entry.message),
@@ -914,10 +927,14 @@ async function sendNewsletterUnlocked(id: string, options: SendNewsletterOptions
         kind: "bulk",
         postalAddress,
         before: (indexes) => {
-          for (const index of indexes) {
-            const entry = prepared[index] as Prepared;
-            recordDelivery(newsletter.id, entry.contact.id, { state: "pending", at: new Date().toISOString(), to: entry.to, via: sender.id, ...entry.tag });
-          }
+          const at = new Date().toISOString();
+          recordDeliveries(
+            newsletter.id,
+            indexes.map((index) => {
+              const entry = prepared[index] as Prepared;
+              return [entry.contact.id, { state: "pending", at, to: entry.to, via: sender.id, ...entry.tag }] as const;
+            }),
+          );
         },
         after: (index, result) => {
           const entry = prepared[index] as Prepared;
@@ -925,14 +942,14 @@ async function sendNewsletterUnlocked(id: string, options: SendNewsletterOptions
           const at = new Date().toISOString();
           reached = index + 1;
           if (result.ok) {
-            recordDelivery(newsletter.id, contact.id, { state: "sent", at, to, via: sender.id, ...(result.id ? { messageId: result.id } : {}), ...tag });
-            recordSent([{ at, kind: "email", to, via: sender.id, subject: entry.message.subject, ok: true, ...(result.id ? { id: result.id } : {}) }]);
+            outcomes.push([contact.id, { state: "sent", at, to, via: sender.id, ...(result.id ? { messageId: result.id } : {}), ...tag }]);
+            sentLog.push({ at, kind: "email", to, via: sender.id, subject: entry.message.subject, ok: true, ...(result.id ? { id: result.id } : {}) });
             report.sent.push(to);
             log(`sent ${variants.length > 1 ? `${variant.key} ` : ""}to ${contact.name ? `${contact.name} ` : ""}<${to}>`);
             return;
           }
           const reason = result.error ?? "not sent";
-          recordSent([{ at, kind: "email", to, via: sender.id, subject: entry.message.subject, ok: false, error: reason }]);
+          sentLog.push({ at, kind: "email", to, via: sender.id, subject: entry.message.subject, ok: false, error: reason });
           report.failed.push({ to, error: reason });
           log(`could not send to <${to}>: ${reason}`);
           if (result.retryable && result.status === 0) {
@@ -940,15 +957,19 @@ async function sendNewsletterUnlocked(id: string, options: SendNewsletterOptions
             stopped = true;
             return;
           }
-          recordDelivery(newsletter.id, contact.id, { state: "failed", at, to, via: sender.id, error: reason, ...(result.retryable ? { retryable: true } : {}), ...tag });
+          outcomes.push([contact.id, { state: "failed", at, to, via: sender.id, error: reason, ...(result.retryable ? { retryable: true } : {}), ...tag }]);
           if (result.retryable) stopped = true;
         },
         pause: async () => {
           if (options.paceMs) await sleep(options.paceMs);
         },
-        stop: () => stopped,
+        stop: () => {
+          flush();
+          return stopped;
+        },
       },
     );
+    flush();
     if (stopped && reached < prepared.length) {
       report.remaining += prepared.length - reached;
       log(`${sender.id} asked for a pause; ${prepared.length - reached} more wait for a later run.`);

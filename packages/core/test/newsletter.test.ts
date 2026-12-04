@@ -356,3 +356,34 @@ test("hosted links: the inbox is opened once, and one-click unsubscribes come ba
   expect(back).toEqual({ pulled: 1, optedOut: [], resubscribed: ["ada@example.com"], unknown: 0 });
   expect(recipients({ list: "moshcode" }).map((c) => c.id).sort()).toEqual(["ada@example.com", "bob@example.com"]);
 });
+
+test("tokens and deliveries for a whole batch cost one write, not one per recipient", async () => {
+  // newsletters.json holds every delivery of every past issue. Re-reading it per
+  // recipient took minutes before the first message of a large send, by which
+  // time the provider's connection had been closed.
+  const { tokensFor, recordDeliveries } = await import("../src/store/newsletters.ts");
+  const { statSync } = await import("node:fs");
+  const file = join(dir, "newsletters.json");
+  const kept = tokenFor("a@example.com");
+  const before = statSync(file).mtimeMs;
+
+  // Asking again for a token that exists writes nothing.
+  expect(tokensFor(["a@example.com"]).get("a@example.com")).toBe(kept);
+  expect(statSync(file).mtimeMs).toBe(before);
+
+  const ids = Array.from({ length: 250 }, (_, i) => `r${i}@example.com`);
+  const tokens = tokensFor(["a@example.com", ...ids]);
+  expect(tokens.get("a@example.com")).toBe(kept);
+  expect(new Set(tokens.values()).size).toBe(251);
+  // They are the tokens a later single lookup returns: the unsubscribe link must keep working.
+  expect(tokenFor("r7@example.com")).toBe(tokens.get("r7@example.com") as string);
+  expect(Object.keys(readNewsletters().tokens)).toHaveLength(251);
+
+  const at = new Date().toISOString();
+  recordDeliveries("issue-one", ids.map((id) => [id, { state: "pending", at, to: id }] as const));
+  recordDeliveries("issue-one", ids.slice(0, 100).map((id) => [id, { state: "sent", at, to: id }] as const));
+  recordDeliveries("issue-one", []);
+  const ledger = readNewsletters().deliveries["issue-one"] ?? {};
+  expect(Object.values(ledger).filter((d) => d.state === "sent")).toHaveLength(100);
+  expect(Object.values(ledger).filter((d) => d.state === "pending")).toHaveLength(150);
+});
