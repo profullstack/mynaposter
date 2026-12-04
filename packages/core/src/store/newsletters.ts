@@ -266,6 +266,29 @@ export function tokenFor(contactId: string, file = readNewsletters()): string {
   return token;
 }
 
+/**
+ * Tokens for many subscribers: one read of the file, and one write only if a
+ * token had to be made. A send asks for one per recipient, and newsletters.json
+ * holds every delivery of every past issue (tens of megabytes after a few
+ * months), so asking one at a time re-parsed the whole file thousands of times
+ * before the first message left. By then the provider's connection was dead.
+ */
+export function tokensFor(contactIds: readonly string[], file = readNewsletters()): Map<string, string> {
+  const tokens = new Map<string, string>();
+  let made = false;
+  for (const contactId of contactIds) {
+    let token = file.tokens[contactId];
+    if (!token) {
+      token = randomBytes(16).toString("base64url");
+      file.tokens[contactId] = token;
+      made = true;
+    }
+    tokens.set(contactId, token);
+  }
+  if (made) writeNewsletters(file);
+  return tokens;
+}
+
 /** The contact a token belongs to. */
 export function contactForToken(token: string, file = readNewsletters()): string | undefined {
   return Object.entries(file.tokens).find(([, value]) => value === token)?.[0];
@@ -277,6 +300,14 @@ export function deliveriesFor(id: string, file = readNewsletters()): Record<stri
 
 export function recordDelivery(id: string, contactId: string, delivery: Delivery, file = readNewsletters()): void {
   (file.deliveries[id] ??= {})[contactId] = delivery;
+  writeNewsletters(file);
+}
+
+/** Several deliveries of one issue in one read and one write (a provider batch is up to 100 messages). */
+export function recordDeliveries(id: string, deliveries: ReadonlyArray<readonly [contactId: string, delivery: Delivery]>, file = readNewsletters()): void {
+  if (!deliveries.length) return;
+  const ledger = (file.deliveries[id] ??= {});
+  for (const [contactId, delivery] of deliveries) ledger[contactId] = delivery;
   writeNewsletters(file);
 }
 
