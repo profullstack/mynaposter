@@ -22,6 +22,18 @@ import { slugify } from "../util/markdown.ts";
 
 export type NewsletterStatus = "draft" | "scheduled" | "sending" | "sent";
 
+/** A rendered HTML body for one layout arm in a multi-variant issue. */
+export interface NewsletterEmailVariant {
+  /** Stable id such as `editorial`, `brief`, or `signal`. */
+  id: string;
+  /** Human-readable name shown in send reports. */
+  name: string;
+  /** Trusted, inline-styled HTML fragment. The standard Myna footer is added after it. */
+  html: string;
+  /** Accessible plain-text alternative for this layout. */
+  text: string;
+}
+
 export interface Newsletter {
   id: string;
   subject: string;
@@ -43,6 +55,8 @@ export interface Newsletter {
   address: string | null;
   /** A second subject line: variants A/B test it against `subject`. */
   subjectB?: string | null;
+  /** Full email-body layout variants. Mutually exclusive with subject/CTA variants. */
+  emailVariants?: NewsletterEmailVariant[];
   /** The CTA set (settings.newsletter.ctaSets) each variant takes one call to action from; null is none. */
   ctaSet?: string | null;
   /**
@@ -87,6 +101,9 @@ export interface Delivery {
   msgId?: string;
   /** Which variant this person got, and what it was. */
   variant?: string;
+  /** Email layout assigned to this person, when this is a layout experiment. */
+  templateId?: string;
+  templateName?: string;
   subjectKey?: string;
   cta?: string;
 }
@@ -163,6 +180,7 @@ export interface NewsletterInput {
   replyTo?: string | null;
   address?: string | null;
   subjectB?: string | null;
+  emailVariants?: NewsletterEmailVariant[];
   ctaSet?: string | null;
   service?: string | null;
 }
@@ -183,6 +201,9 @@ export function createNewsletter(input: NewsletterInput, file = readNewsletters(
   if (!input.body.trim()) throw new Error("A newsletter needs a body.");
   const list = input.list.trim().toLowerCase();
   if (!list) throw new Error("A newsletter needs a list to go to.");
+  const emailVariants = normalizeEmailVariants(input.emailVariants);
+  if (emailVariants.length && (input.subjectB || input.ctaSet))
+    throw new Error("Email-layout variants cannot be combined with subject or CTA variants.");
   const base = input.id ? slugify(input.id) : slugify(subject).slice(0, 40).replace(/-+$/, "") || "issue";
   let id = base;
   for (let n = 2; file.newsletters.some((entry) => entry.id === id); n++) id = `${base}-${n}`;
@@ -199,6 +220,7 @@ export function createNewsletter(input: NewsletterInput, file = readNewsletters(
     replyTo: input.replyTo ? oneLine(input.replyTo) : null,
     address: input.address ?? null,
     subjectB: input.subjectB ? oneLine(input.subjectB) || null : null,
+    ...(emailVariants.length ? { emailVariants } : {}),
     ctaSet: input.ctaSet ?? null,
     service: input.service ? oneLine(input.service) || null : null,
     createdAt: now,
@@ -211,6 +233,30 @@ export function createNewsletter(input: NewsletterInput, file = readNewsletters(
 }
 
 export type NewsletterPatch = Partial<Omit<NewsletterInput, "id">> & { draft?: boolean };
+
+/** Validate operator-supplied layout HTML before it is saved into Myna's issue store. */
+export function normalizeEmailVariants(value: unknown): NewsletterEmailVariant[] {
+  if (value === undefined || value === null) return [];
+  if (!Array.isArray(value) || value.length < 2 || value.length > 4)
+    throw new Error("Email variants must be an array of two to four layouts.");
+  const seen = new Set<string>();
+  return value.map((raw, index) => {
+    if (!raw || typeof raw !== "object") throw new Error(`Email variant ${index + 1} is not an object.`);
+    const variant = raw as Partial<NewsletterEmailVariant>;
+    const id = typeof variant.id === "string" ? variant.id.trim().toLowerCase() : "";
+    const name = typeof variant.name === "string" ? oneLine(variant.name).slice(0, 80) : "";
+    const html = typeof variant.html === "string" ? variant.html : "";
+    const text = typeof variant.text === "string" ? variant.text : "";
+    if (!/^[a-z0-9][a-z0-9-]{0,39}$/.test(id) || seen.has(id))
+      throw new Error(`Email variant ${index + 1} needs a unique lowercase id.`);
+    if (!name || !html.trim() || !text.trim() || html.length > 200_000 || text.length > 100_000)
+      throw new Error(`Email variant ${id} needs a name, HTML (max 200 KB), and text (max 100 KB).`);
+    if (/<\s*script\b|\son[a-z]+\s*=|javascript\s*:/i.test(html))
+      throw new Error(`Email variant ${id} contains active or unsafe HTML.`);
+    seen.add(id);
+    return { id, name, html, text };
+  });
+}
 
 export function editNewsletter(id: string, patch: NewsletterPatch, file = readNewsletters()): Newsletter {
   const newsletter = requireNewsletter(id, file);
@@ -234,6 +280,13 @@ export function editNewsletter(id: string, patch: NewsletterPatch, file = readNe
   if ((patch.subjectB !== undefined || patch.ctaSet !== undefined) && newsletter.status === "sending")
     throw new Error(`${newsletter.id} is part way out; changing its variants now would break the A/B test.`);
   if (patch.subjectB !== undefined) newsletter.subjectB = patch.subjectB ? oneLine(patch.subjectB) || null : null;
+  if (patch.emailVariants !== undefined) {
+    if (newsletter.status === "sending") throw new Error(`${newsletter.id} is part way out; changing its layouts now would break the experiment.`);
+    const emailVariants = normalizeEmailVariants(patch.emailVariants);
+    if (emailVariants.length && (newsletter.subjectB || newsletter.ctaSet))
+      throw new Error("Email-layout variants cannot be combined with subject or CTA variants.");
+    newsletter.emailVariants = emailVariants.length ? emailVariants : undefined;
+  }
   if (patch.ctaSet !== undefined) newsletter.ctaSet = patch.ctaSet;
   if (patch.service !== undefined) newsletter.service = patch.service ? oneLine(patch.service) || null : null;
   if (patch.scheduledFor !== undefined) newsletter.scheduledFor = patch.scheduledFor;

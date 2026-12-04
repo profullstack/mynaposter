@@ -1,0 +1,37 @@
+name: Deploy AI newsletter sender to dev2
+
+on:
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: Merged moshcoder/ai.newsletter commit to deploy
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Set up dev2 SSH
+        env:
+          SSH_KEY: ${{ secrets.DEV2_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.DEV2_KNOWN_HOSTS }}
+        run: |
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 644 ~/.ssh/known_hosts
+      - name: Update sender source without interrupting the current run
+        env:
+          DEV2_USER: ${{ secrets.DEV2_USER }}
+          DEV2_HOST: ${{ secrets.DEV2_HOST }}
+          SHA: ${{ inputs.sha }}
+        run: |
+          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]]
+          ssh -o BatchMode=yes "$DEV2_USER@$DEV2_HOST" \
+            "git -C /home/anthony/.local/share/ai-newsletter-myna/app fetch origin '$SHA' && git -C /home/anthony/.local/share/ai-newsletter-myna/app checkout --detach '$SHA' && test \"\$(git -C /home/anthony/.local/share/ai-newsletter-myna/app rev-parse HEAD)\" = '$SHA'"

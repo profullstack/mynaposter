@@ -58,6 +58,7 @@ import {
   writeNewsletters,
   type Delivery,
   type Newsletter,
+  type NewsletterEmailVariant,
 } from "../store/newsletters.ts";
 import { relayEvents } from "../store/webhooks.ts";
 
@@ -263,6 +264,8 @@ export interface Variant {
   subjectKey: string;
   subject: string;
   cta: NewsletterCta | null;
+  /** A complete email body layout assigned to this arm, when present. */
+  emailVariant?: NewsletterEmailVariant;
 }
 
 const letter = (index: number): string => (index < 26 ? String.fromCharCode(65 + index) : `V${index + 1}`);
@@ -283,7 +286,18 @@ export function variantIndex(campaign: string, email: string, count: number): nu
 }
 
 /** An issue's variants: its subjects crossed with its CTA set. */
-export function variantsFor(newsletter: Pick<Newsletter, "subject" | "subjectB" | "ctaSet">): Variant[] {
+export function variantsFor(newsletter: Pick<Newsletter, "subject" | "subjectB" | "ctaSet" | "emailVariants">): Variant[] {
+  if (newsletter.emailVariants?.length) {
+    if (newsletter.subjectB || newsletter.ctaSet)
+      throw new Error("Email-layout variants cannot be combined with subject or CTA variants.");
+    return newsletter.emailVariants.map((emailVariant, index) => ({
+      key: letter(index),
+      subjectKey: "A",
+      subject: newsletter.subject,
+      cta: null,
+      emailVariant,
+    }));
+  }
   let ctas: (NewsletterCta | null)[] = [null];
   if (newsletter.ctaSet) {
     const set = loadSettings().newsletter.ctaSets[newsletter.ctaSet];
@@ -315,6 +329,10 @@ export interface NewsletterComposeOptions {
   footerLinks?: NewsletterCta[];
   /** The product this reader has an account at, for the footer's reason line. */
   product?: string | null;
+  /** An HTML layout variant. Myna still supplies the sender, unsubscribe footer, and headers. */
+  emailVariant?: NewsletterEmailVariant;
+  /** Per-message id used by first-party tracking links embedded in an email variant. */
+  messageId?: string;
 }
 
 /**
@@ -362,7 +380,8 @@ export function composeNewsletter(
   if (options.cta && !body.includes(CTA_MARK)) body = `${body.trimEnd()}\n\n${CTA_MARK}\n`;
   const cta = options.cta;
 
-  let textBody = body.split(CTA_MARK).join(cta ? `${cta.label}: ${cta.url}` : "");
+  let textBody = (options.emailVariant?.text ?? body).split(CTA_MARK).join(cta ? `${cta.label}: ${cta.url}` : "");
+  if (options.messageId) textBody = textBody.replaceAll("{{newsletter.messageId}}", options.messageId);
   if (tracked)
     textBody = textBody.replace(TEXT_URL, (match) => {
       const trimmed = match.replace(/[.,;:!?]+$/, "");
@@ -380,8 +399,9 @@ export function composeNewsletter(
     : branded
       ? `<p style="margin:28px 0;text-align:center"><a href="${escapeHtml(cta.url)}" style="display:inline-block;padding:13px 26px;background:${buttonColor};color:#ffffff;text-decoration:none;border-radius:6px;font-weight:600;font-size:16px">${escapeHtml(cta.label)}</a></p>`
       : `<p style="margin:28px 0"><a href="${escapeHtml(cta.url)}" style="display:inline-block;padding:12px 22px;background:#111827;color:#ffffff;text-decoration:none;border-radius:6px;font-weight:600">${escapeHtml(cta.label)}</a></p>`;
-  let rendered = renderMarkdown(body);
+  let rendered = options.emailVariant?.html ?? renderMarkdown(body);
   rendered = rendered.split(`<p>${CTA_MARK}</p>`).join(button).split(CTA_MARK).join(button);
+  if (options.messageId) rendered = rendered.replaceAll("{{newsletter.messageId}}", escapeHtml(options.messageId));
   if (tracked) rendered = rendered.replace(/href="(https?:\/\/[^"]+)"/g, (_, href: string) => `href="${escapeHtml(wrap(href.replace(/&amp;/g, "&")))}"`);
   const small = 'style="font-size:12px;color:#666;line-height:1.5"';
   const pixel = tracked ? `<img src="${escapeHtml(openPixelUrl(tracked.tracking, tracked.ids))}" width="1" height="1" alt="" style="border:0;width:1px;height:1px">\n` : "";
@@ -665,6 +685,8 @@ export interface SendNewsletterOptions {
   dryRun?: boolean;
   /** Send one copy here and nothing else: no ledger, no status change. Variant A. */
   test?: string;
+  /** Layout arm for a test copy; list sends still use deterministic allocation. */
+  testVariant?: string;
   /** At most this many this run, under the daily cap. */
   limit?: number;
   /** This run's daily cap instead of outreach.maxEmailsPerDay. */
@@ -790,6 +812,8 @@ async function sendNewsletterUnlocked(id: string, options: SendNewsletterOptions
       brand: loadSettings().newsletter.brand,
       footerLinks: loadSettings().newsletter.footerLinks,
       product,
+      ...(variant.emailVariant ? { emailVariant: variant.emailVariant } : {}),
+      messageId: msgId,
       ...(tracking ? { tracking: { tracking, ids } } : {}),
     });
     return { message, msgId };
@@ -808,7 +832,10 @@ async function sendNewsletterUnlocked(id: string, options: SendNewsletterOptions
 
   // A test copy: one address, variant A, nothing written but the outreach ledger.
   if (options.test) {
-    const variant = variants[0] as Variant;
+    const variant = options.testVariant
+      ? variants.find((candidate) => candidate.key.toLowerCase() === options.testVariant!.toLowerCase())
+      : variants[0];
+    if (!variant) throw new Error(`No variant "${options.testVariant}". Pick ${variants.map((candidate) => candidate.key).join(", ")}.`);
     log(`Test copy to ${options.test} as variant ${variant.key} (subject ${variant.subjectKey}${variant.cta ? `, CTA "${variant.cta.label}"` : ""}).`);
     if (!options.dryRun) {
       // One copy to yourself may go out without the pull; a list send may not.
@@ -897,14 +924,20 @@ async function sendNewsletterUnlocked(id: string, options: SendNewsletterOptions
     const sender = pickSender();
     const from = senderFrom(sender);
     const link = await hostedLink();
-    type Prepared = { contact: Contact; to: string; variant: Variant; msgId: string; message: MailMessage; tag: Pick<Delivery, "msgId" | "variant" | "subjectKey" | "cta"> };
+    type Prepared = { contact: Contact; to: string; variant: Variant; msgId: string; message: MailMessage; tag: Pick<Delivery, "msgId" | "variant" | "subjectKey" | "cta" | "templateId" | "templateName"> };
     // Every token in one read of newsletters.json, not one read per recipient.
     const tokens = tokensFor(batch.map((contact) => contact.id));
     const prepared: Prepared[] = batch.map((contact) => {
       const to = contact.email as string;
       const variant = variantOf(contact);
       const { message, msgId } = messageFor(to, variant, tokens.get(contact.id) as string, link, from, "", productOf(contact));
-      const tag: Prepared["tag"] = { msgId, variant: variant.key, subjectKey: variant.subjectKey, ...(variant.cta ? { cta: variant.cta.label } : {}) };
+      const tag: Prepared["tag"] = {
+        msgId,
+        variant: variant.key,
+        subjectKey: variant.subjectKey,
+        ...(variant.cta ? { cta: variant.cta.label } : {}),
+        ...(variant.emailVariant ? { templateId: variant.emailVariant.id, templateName: variant.emailVariant.name } : {}),
+      };
       return { contact, to, variant, msgId, message: { ...message, to: [to], dedupeKey: `newsletter:${newsletter.id}:${contact.id}` }, tag };
     });
     let stopped = false;

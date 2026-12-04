@@ -68,3 +68,29 @@ jobs:
           gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber \
             myna-linux-x86_64 myna-linux-x86_64-baseline myna-linux-aarch64 \
             myna-darwin-x86_64 myna-darwin-arm64 myna-windows-x86_64.exe SHA256SUMS
+
+      - name: Verify the dev2 Linux binary
+        working-directory: apps/cli/dist/bin
+        run: grep '  myna-linux-x86_64$' SHA256SUMS | sha256sum --check
+
+      - name: Set up dev2 SSH
+        env:
+          SSH_KEY: ${{ secrets.DEV2_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.DEV2_KNOWN_HOSTS }}
+        run: |
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 644 ~/.ssh/known_hosts
+
+      - name: Install Myna on dev2 and restart its user daemon
+        env:
+          DEV2_USER: ${{ secrets.DEV2_USER }}
+          DEV2_HOST: ${{ secrets.DEV2_HOST }}
+          TAG: ${{ github.event.inputs.tag || github.ref_name }}
+        run: |
+          scp -o BatchMode=yes apps/cli/dist/bin/myna-linux-x86_64 \
+            "$DEV2_USER@$DEV2_HOST:.local/bin/myna-$TAG"
+          ssh -o BatchMode=yes "$DEV2_USER@$DEV2_HOST" \
+            "if [ -x \"\$HOME/.local/bin/myna\" ]; then cp -p \"\$HOME/.local/bin/myna\" \"\$HOME/.local/bin/myna.backup-$TAG\"; fi; chmod 0755 \"\$HOME/.local/bin/myna-$TAG\"; mv -f \"\$HOME/.local/bin/myna-$TAG\" \"\$HOME/.local/bin/myna\"; systemctl --user restart myna-daemon.service; test \"\$(\$HOME/.local/bin/myna --version)\" = \"${TAG#v}\""

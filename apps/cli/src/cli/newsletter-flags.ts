@@ -36,6 +36,6 @@ export function printVariants(report: SendNewsletterReport): void {
   if (report.variants.length < 2) return;
   out(`${report.variants.length} variants, split over the ${Object.values(report.split).reduce((a, b) => a + b, 0)} still due:`);
   for (const variant of report.variants) {
-    out(`  ${variant.key}  ${String(report.split[variant.key] ?? 0).padStart(6)}  subject ${variant.subjectKey}: ${variant.subject}${variant.cta ? `  |  CTA: ${variant.cta.label}` : ""}`);
+    out(`  ${variant.key}  ${String(report.split[variant.key] ?? 0).padStart(6)}  subject ${variant.subjectKey}: ${variant.subject}${variant.cta ? `  |  CTA: ${variant.cta.label}` : ""}${variant.emailVariant ? `  |  Layout: ${variant.emailVariant.name} (${variant.emailVariant.id})` : ""}`);
   }
 }
