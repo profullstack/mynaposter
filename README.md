@@ -1561,7 +1561,7 @@ Postgres runs in a container you control, not a managed add-on:
 
 ```bash
 docker compose up -d postgres
-export DATABASE_URL=postgres://myna:myna@127.0.0.1:5432/myna
+# Set DATABASE_URL in your shell from your local compose credentials.
 bun run db:migrate
 ```
 
@@ -1651,7 +1651,7 @@ The cloud tests need a real Postgres and skip themselves without one:
 
 ```bash
 bun run db:up
-export DATABASE_URL=postgres://myna:myna@127.0.0.1:5432/myna?sslmode=disable
+# Set DATABASE_URL in your shell from your local compose credentials.
 bun apps/api/src/db/migrate.ts
 bun test apps/api/test
 ```
