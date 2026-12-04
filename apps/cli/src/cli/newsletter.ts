@@ -2,11 +2,11 @@
  * `myna newsletter`: issues to a contacts list, paced by the daily email cap,
  * with one-click unsubscribe and a postal address on every one.
  *
- *   myna newsletter create --subject "..." [--subject-b "..."] --list L [--cta-set default|none] [--service moshcode]
+ *   myna newsletter create --subject "..." [--subject-b "..."] [--email-variants layouts.json] --list L [--cta-set default|none] [--service moshcode]
  *        [--at "tomorrow 9am"] [--via provider] [--reply-to r] [--id slug] < issue.md
  *   myna newsletter list | show <id> [--body] | rm <id> [--force]
  *   myna newsletter edit <id> [--subject] [--subject-b] [--list] [--cta-set] [--service] [--at when | --draft] [--via] [--reply-to] [< issue.md]
- *   myna newsletter send <id> [--dry-run] [--to addr] [--yes] [--via provider] [--limit N] [--max-per-day N] [--pace-ms N] [--retry-failed] [--retry-uncertain]
+ *   myna newsletter send <id> [--dry-run] [--to addr] [--variant A|B|C] [--yes] [--via provider] [--limit N] [--max-per-day N] [--pace-ms N] [--retry-failed] [--retry-uncertain]
  *   myna newsletter send <id> --yes --background     the list send, detached (same as blast --go)
  *   myna newsletter blast <issue.md> --csv F --list L --id slug --subject "A" [...]   import, create, one test copy, then stop
  *   myna newsletter blast --go <id> [--max-per-day N]   the list send, detached, logged under the state dir
@@ -73,6 +73,17 @@ function pipedBody(): string | undefined {
   if (process.stdin.isTTY) return undefined;
   const body = readFileSync(0, "utf8");
   return body.trim() ? body : undefined;
+}
+
+/** A JSON file of pre-rendered, inline-styled email bodies for layout testing. */
+function emailVariants(flags: Flags) {
+  const path = str(flags, "emailVariants");
+  if (!path) return undefined;
+  try {
+    return JSON.parse(readFileSync(path, "utf8"));
+  } catch (error) {
+    throw new Error(`Could not read --email-variants ${path}: ${(error as Error).message}`);
+  }
 }
 
 const when = (value: string | undefined): string | undefined => (value ? parseWhen(value).at.toISOString() : undefined);
@@ -266,6 +277,7 @@ export async function runNewsletter(positional: string[], flags: Flags): Promise
         replyTo: str(flags, "replyTo") ?? null,
         address: str(flags, "address") ?? null,
         subjectB: str(flags, "subjectB") ?? null,
+        emailVariants: emailVariants(flags),
         ctaSet: ctaSetFlag(flags, "default") ?? null,
         service: str(flags, "service") ?? null,
       });
@@ -274,6 +286,8 @@ export async function runNewsletter(positional: string[], flags: Flags): Promise
         const ctas = created.ctaSet ? (loadSettings().newsletter.ctaSets[created.ctaSet]?.length ?? 1) : 1;
         out(`A/B test: ${(created.subjectB ? 2 : 1) * ctas} variant(s)${created.ctaSet ? `, calls to action from "${created.ctaSet}"` : ""}.`);
       }
+      if (created.emailVariants?.length)
+        out(`Email layout test: ${created.emailVariants.length} variants (${created.emailVariants.map((variant) => variant.name).join(", ")}).`);
       out(`Check it:  myna newsletter send ${created.id} --to you@example.com`);
       if (!loadSettings().newsletter.address && !created.address) out('Before it can go out:  myna config newsletter.address "Company, 1 Main St, City, ST 00000, USA"');
       return 0;
@@ -317,6 +331,7 @@ export async function runNewsletter(positional: string[], flags: Flags): Promise
         replyTo: str(flags, "replyTo"),
         address: str(flags, "address"),
         subjectB: str(flags, "subjectB"),
+        emailVariants: emailVariants(flags),
         ctaSet: ctaSetFlag(flags, undefined),
         service: str(flags, "service"),
       });
@@ -335,6 +350,8 @@ export async function runNewsletter(positional: string[], flags: Flags): Promise
       if (!rest[0]) throw new Error("Usage: myna newsletter send <id> [--dry-run] [--to addr] [--yes] [--via provider] [--limit N] [--max-per-day N] [--retry-failed] [--retry-uncertain]");
       const test = str(flags, "to") ?? str(flags, "test");
       const dryRun = Boolean(flags.dryRun);
+      if (str(flags, "variant") && !test)
+        throw new Error("--variant is only for one-address test copies. List sends use the saved deterministic split.");
       if (flags.background) {
         if (test || dryRun) throw new Error("--background is for the list send; a test copy or a dry run is quick enough to run here.");
         if (!flags.yes) throw new Error(`--background sends to the whole list, so it needs --yes too: myna newsletter send ${rest[0]} --yes --background`);
@@ -347,6 +364,7 @@ export async function runNewsletter(positional: string[], flags: Flags): Promise
         retryFailed: Boolean(flags.retryFailed),
         retryUncertain: Boolean(flags.retryUncertain),
         via: str(flags, "via") ?? str(flags, "smtp"),
+        testVariant: str(flags, "variant"),
         log: (line: string) => out(line),
       };
       // A list send needs --yes. Without it: the numbers, and nothing sent.
@@ -360,8 +378,8 @@ export async function runNewsletter(positional: string[], flags: Flags): Promise
       }
       const report = await sendNewsletter(rest[0], { ...common, dryRun, test });
       if (test) {
-        if (dryRun) out(`would send a test copy of ${report.id} to ${test}`);
-        else if (report.sent.length) out(`Test copy of ${report.id} sent to ${report.sent[0]}.`);
+        if (dryRun) out(`would send a test copy of ${report.id} to ${test}${common.testVariant ? ` as variant ${common.testVariant}` : ""}`);
+        else if (report.sent.length) out(`Test copy of ${report.id} sent to ${report.sent[0]}${common.testVariant ? ` as variant ${common.testVariant}` : ""}.`);
         else out(`Test copy failed: ${report.failed[0]?.error}`);
         return report.failed.length ? 1 : 0;
       }

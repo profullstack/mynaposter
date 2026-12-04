@@ -1430,6 +1430,14 @@ myna newsletter cta list | add "<label>" <url> | rm "<label>"   [--set name]
   body marks where the button goes; without it the CTA goes last, before the
   footer. `create` uses the `default` set unless `--cta-set <name>` or
   `--cta-set none`.
+- **Email layouts.** A trusted local workflow can pass two to four rendered HTML
+  fragments in a JSON file with `--email-variants layouts.json`. Each row has
+  `id`, `name`, `html`, and `text`. Myna keeps the sender, standard footer,
+  unsubscribe link and headers, then deterministically assigns each person one
+  layout. Layout variants are exclusive with subject/CTA variants. Use
+  `--variant B` with a one-address `--to` test copy to inspect a specific
+  layout; list sends use the saved split. `{{newsletter.messageId}}` is
+  replaced with the per-message id for first-party tracking links.
 - **The footer.** `--service moshcode` makes it say "You get this because you
   have an account at moshcode; our Terms say we may email news and updates."
   instead of "you subscribed to <list>", for a list of your users.
