@@ -133,7 +133,9 @@ const server = Bun.serve({
           // atproto directory and a hand-off card both do. https://pit.world: the
           // footer's newsletter form posts to pit.world/api/subscribe (connect-src)
           // and falls back to a plain POST to pit.world/subscribe (form-action).
-          `default-src 'none'; img-src 'self' data: https://built.indie.pit.world https://pwamart.com; style-src 'self'; script-src 'self'${scriptHashes ? ` ${scriptHashes}` : ""}; font-src 'self'; connect-src 'self' https://pit.world; base-uri 'none'; form-action https://pit.world`,
+          // img-src https: because the footer's badges come from a dozen directory
+          // hosts plus jsDelivr, and that list changes with every footer release.
+          `default-src 'none'; img-src 'self' data: https:; style-src 'self'; script-src 'self'${scriptHashes ? ` ${scriptHashes}` : ""}; font-src 'self'; connect-src 'self' https://pit.world; base-uri 'none'; form-action https://pit.world`,
       },
     });
   },

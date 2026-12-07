@@ -13,7 +13,7 @@
     },
     "apps/api": {
       "name": "@profullstack/myna-api",
-      "version": "0.54.0",
+      "version": "0.58.3",
       "dependencies": {
         "@profullstack/myna-core": "workspace:*",
         "@profullstack/myna-mcp": "workspace:*",
@@ -27,7 +27,7 @@
     },
     "apps/cli": {
       "name": "@profullstack/myna",
-      "version": "0.58.1",
+      "version": "0.58.3",
       "bin": {
         "myna": "./bin/myna.mjs",
       },
@@ -55,14 +55,14 @@
       "name": "@profullstack/myna-web",
       "version": "0.8.4",
       "dependencies": {
-        "@profullstack/footer": "latest",
+        "@profullstack/footer": "^0.7.12",
         "@profullstack/hqtui": "^0.5.0",
         "@profullstack/myna-core": "workspace:*",
       },
     },
     "packages/core": {
       "name": "@profullstack/myna-core",
-      "version": "0.58.1",
+      "version": "0.58.3",
       "dependencies": {
         "@anthropic-ai/sdk": "^0.123.0",
         "@profullstack/ai-providers": "^0.3.1",
@@ -86,7 +86,7 @@
     },
     "packages/mcp": {
       "name": "@profullstack/myna-mcp",
-      "version": "0.58.1",
+      "version": "0.58.3",
       "bin": {
         "myna-mcp": "./src/server.ts",
       },
@@ -121,7 +121,7 @@
     },
     "packages/plugin-dashboard": {
       "name": "@profullstack/myna-plugin-dashboard",
-      "version": "0.54.0",
+      "version": "0.58.3",
       "devDependencies": {
         "@profullstack/myna-core": "workspace:*",
       },
@@ -266,7 +266,7 @@
 
     "@profullstack/emailer": ["@profullstack/emailer@1.0.3", "", {}, "sha512-VyAtCcfnSI6LOwJvWogCr3ZNmEsaZw+iuWrqnosLsdcKsbRyCrCmXigMNZJZEjlgYlR+lK//PwNPG+xtCFvWAw=="],
 
-    "@profullstack/footer": ["@profullstack/footer@0.6.11", "", { "peerDependencies": { "react": ">=18" }, "optionalPeers": ["react"], "bin": { "profullstack-footer": "bin/profullstack-footer.js" } }, "sha512-9khfQbBM2p5cqMqUg8+K1atF2muYWA0AQaVI6C8gH6Cl+D+7Wc2zeaPmtDMque8HZzA3tdaqoCAAUfsufaL17Q=="],
+    "@profullstack/footer": ["@profullstack/footer@0.7.12", "", { "peerDependencies": { "react": ">=18" }, "optionalPeers": ["react"], "bin": { "profullstack-footer": "bin/profullstack-footer.js" } }, "sha512-8znXokx2FVLgDl1052j2NudKA2Vnsr0YGLldkye17nAXlatH4roaQ4fCMjCkEyfDMo4YIy0reJ+YPqhIQ0EAhQ=="],
 
     "@profullstack/form-guard": ["@profullstack/form-guard@0.1.1", "", {}, "sha512-RGLGfQhjq40f+JqEhSmsJnS0I5sFWjYdrYx4VYtkUqz8xvioN2yyR+6uFK0mnDAStKrYytlngg3meUsrChm/OQ=="],
 
