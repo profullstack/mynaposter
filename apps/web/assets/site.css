@@ -233,6 +233,13 @@ footer a:hover { color: var(--accent); }
 .pfs-footer__badges{display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:.6rem}
 .pfs-footer a.pfs-footer__badge{display:inline-block;line-height:0}
 .pfs-footer__badge img{display:block;width:200px;height:44px;max-width:100%}
+/* Badge sizes from the @profullstack/footer 0.7.12 template CSS (css:false here): directory badges are real
+   images now, drawn at their own aspect ratio, and the publisher icons are 32px squares. */
+.pfs-footer__badge--directory img{width:auto;height:32px;max-width:none}
+.pfs-footer__badge--aidir img{filter:invert(1) hue-rotate(180deg)}
+.pfs-footer__badge--publisher img{width:32px;height:32px;max-width:none;object-fit:contain}
+.pfs-footer__badge--square img{width:32px;height:32px;max-width:none;object-fit:contain}
+.pfs-footer__badge--site img{width:auto;height:auto}
 /* The footer's newsletter form (@profullstack/footer 0.4.0 template CSS; css:false here). */
 .pfs-footer__sub{display:flex;align-items:center;gap:.35rem;margin:0;flex-wrap:wrap;justify-content:center}
 .pfs-footer__sub input[type=email]{font:inherit;font-size:.8125rem;color:inherit;background:transparent;width:13.5rem;max-width:62vw;padding:.2rem .5rem;border:1px solid color-mix(in srgb,currentColor 25%,transparent);border-radius:.35rem}
