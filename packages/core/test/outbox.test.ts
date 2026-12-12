@@ -78,9 +78,10 @@ function fakes(options: { items?: OutboxItem[][]; queue?: QueuedPost[]; immediat
   return { deps, acks, posted, queue };
 }
 
-test("the URL goes last, on a line of its own", () => {
+test("the URL goes last, on a line of its own, and is never doubled when the text carries it", () => {
   expect(composeText({ text: "Read this", url: "https://a.example/x" })).toBe("Read this\n\nhttps://a.example/x");
-  expect(composeText({ text: "Read https://a.example/x today", url: "https://a.example/x" })).toBe("Read today\n\nhttps://a.example/x");
+  expect(composeText({ text: "Read https://a.example/x today", url: "https://a.example/x" })).toBe("Read https://a.example/x today");
+  expect(composeText({ text: "New report\nhttps://a.example/x", url: "https://a.example/x" })).toBe("New report\nhttps://a.example/x");
   expect(composeText({ text: "  just text  ", url: null })).toBe("just text");
   expect(composeText({ text: "https://a.example/x", url: "https://a.example/x" })).toBe("https://a.example/x");
 });

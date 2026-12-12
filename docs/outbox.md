@@ -41,6 +41,7 @@ If they deny: `<redirect_uri>?error=access_denied&state=<state>`.
 
 ```
 POST https://mynaposter.com/api/openconnection/claim/<secret>
+     (https://mynaposter.com/openconnection/claim/<secret> is the same route)
 Content-Type: application/json
 
 { "app": { "name": "bot.seo", "url": "https://bot.seo.w3bs.org", "version": "1.0.0" } }   (body optional)
@@ -82,7 +83,7 @@ Content-Type: application/json
 
 {
   "text": "What we found on example.com this week",   // required, at most 2000 characters
-  "url": "https://example.com/report",                 // optional; posted last, on a line of its own
+  "url": "https://example.com/report",                 // optional; appended on a line of its own unless text already contains it
   "targets": "bluesky,mastodon",                       // optional; networks or account ids; omitted = the person's default
   "not_before": "2026-12-13T09:00:00Z",                // optional; held on the server until then
   "idempotency_key": "report-1234"                     // required, at most 200 characters, unique per connection

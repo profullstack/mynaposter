@@ -58,15 +58,12 @@ const KEEP_MS = 30 * 24 * 3_600_000;
 export const readLedger = (): LedgerFile => readJson<LedgerFile>(FILE, { items: {} });
 const writeLedger = (file: LedgerFile): void => writeJson(FILE, file);
 
-/** The text as posted: the app's text, then its URL last on a line of its own. */
+/** The text as posted: the app's text, then its URL last on a line of its own unless the text already carries it. */
 export function composeText(item: Pick<OutboxItem, "text" | "url">): string {
   const text = item.text.trim();
   if (!item.url) return text;
-  if (text.includes(item.url)) {
-    // Already there: move it to the end on its own line so link cards pick it up.
-    const without = text.split(item.url).join("").replace(/ {2,}/g, " ").replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
-    return without ? `${without}\n\n${item.url}` : item.url;
-  }
+  // Already in the text (bot.seo puts it on the last line): the app placed it; never double it.
+  if (text.includes(item.url)) return text;
   return `${text}\n\n${item.url}`;
 }
 
