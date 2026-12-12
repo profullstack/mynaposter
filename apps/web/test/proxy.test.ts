@@ -11,6 +11,9 @@ test("site paths map onto API paths", () => {
   expect(apiPath("/api")).toBe("/");
   expect(apiPath("/api/")).toBe("/");
   expect(apiPath("/api/health")).toBe("/health");
+  expect(apiPath("/openconnection/claim/abc")).toBe("/openconnection/claim/abc");
+  expect(apiPath("/openconnection/v1/posts")).toBe("/openconnection/v1/posts");
+  expect(apiPath("/openconnectionx")).toBeNull();
   expect(apiPath("/api/v1/accounts")).toBe("/v1/accounts");
   expect(apiPath("/api/v1/reshare/profile.md")).toBe("/v1/reshare/profile.md");
   expect(apiPath("/api/mcp")).toBe("/api/mcp");

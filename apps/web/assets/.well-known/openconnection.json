@@ -12,7 +12,8 @@
     "analyze:create": "Read a product page into a name, description, audience and features",
     "write:create": "Draft posts and comments in this person's voice",
     "suggest:create": "Suggest subreddits, hashtags, keywords and forums for a product",
-    "activity:write": "Record a post the app made with the person's own hands"
+    "activity:write": "Record a post the app made with the person's own hands",
+    "post:queue": "Queue posts that your myna posts from your computer, with your own accounts"
   },
   "spec": "https://logicsrc.com/openconnection"
 }

@@ -35,6 +35,10 @@ export function apiPath(pathname: string): string | null {
   // Myna Studio's API sits under the studio's own prefix, /studio/api/*, so a
   // host that proxies only /studio/* (crawlproof.com) reaches it too.
   if (pathname === "/studio/api" || pathname.startsWith("/studio/api/")) return `/v1/studio${pathname.slice("/studio/api".length) || "/"}`;
+  // OpenConnection at the origin too: an app that builds the claim or access
+  // URL from the site root (mynaposter.com/openconnection/claim/<secret>)
+  // reaches the same routes as /api/openconnection/*.
+  if (pathname.startsWith("/openconnection/")) return pathname;
   if (pathname !== "/api" && !pathname.startsWith("/api/")) return null;
   if (SITE_CALLBACK.test(pathname)) return null;
   const rest = pathname.slice("/api".length) || "/";

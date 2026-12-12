@@ -131,6 +131,7 @@ import { runAtproto } from "./atproto.ts";
 import { runHandoff } from "./handoff.ts";
 import { runWebhooks } from "./webhooks.ts";
 import { runConnect } from "./connect.ts";
+import { runOutboxCommand } from "./outbox.ts";
 import { runSynconfig } from "./synconfig.ts";
 import { runEngage } from "./engage.ts";
 import { runBrand } from "./brand.ts";
@@ -761,6 +762,11 @@ export async function runHeadless(command: string, argv: string[]): Promise<numb
     case "connect":
     case "openconnection": {
       return await runConnect(positional, flags);
+    }
+
+    case "outbox": {
+      // Pulling posts what apps queued, which reads the vault; listing does not.
+      return await runOutboxCommand(positional, flags, ensureUnlocked);
     }
 
     case "synconfig":

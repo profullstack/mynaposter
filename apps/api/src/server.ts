@@ -37,6 +37,7 @@ import * as handoff from "./handoff.ts";
 import * as newsletter from "./newsletter.ts";
 import * as hostedMail from "./mail.ts";
 import * as oc from "./openconnection.ts";
+import * as outbox from "./outbox.ts";
 import * as porkbunCallback from "./porkbun-callback.ts";
 import * as webhooks from "./webhooks.ts";
 import * as credits from "./credits.ts";
@@ -76,7 +77,7 @@ app.use("/v1/*", async (context, next) => {
   if (context.req.method === "POST" && /^\/v1\/callbacks\/porkbun(\/[^/]+)?\/?$/.test(path)) return next();
   // CoinPay deliveries authenticate by their own HMAC signature (credits.ts).
   if (context.req.method === "POST" && path === "/v1/callbacks/coinpay") return next();
-  if (path.startsWith("/v1/cloud") || path.startsWith("/v1/oauth") || path.startsWith("/v1/reshare") || path.startsWith("/v1/atproto") || path.startsWith("/v1/handoff") || path.startsWith("/v1/newsletter") || path.startsWith("/v1/mail") || path.startsWith("/v1/synconfig") || path.startsWith("/v1/syncfg") || path.startsWith("/v1/openconnection") || path.startsWith("/v1/webhooks") || path.startsWith("/v1/studio") || path === "/v1/events") return next();
+  if (path.startsWith("/v1/cloud") || path.startsWith("/v1/oauth") || path.startsWith("/v1/reshare") || path.startsWith("/v1/atproto") || path.startsWith("/v1/handoff") || path.startsWith("/v1/newsletter") || path.startsWith("/v1/mail") || path.startsWith("/v1/synconfig") || path.startsWith("/v1/syncfg") || path.startsWith("/v1/openconnection") || path.startsWith("/v1/webhooks") || path.startsWith("/v1/studio") || path.startsWith("/v1/outbox") || path === "/v1/events") return next();
 
   const expected = process.env.MYNA_API_TOKEN;
   const isRead = context.req.method === "GET";
@@ -1076,7 +1077,7 @@ ocPersonRoutes.use("*", async (context, next) => {
 ocPersonRoutes.get("/", (context) => context.json({ ok: true, descriptor: oc.descriptor(handoff.siteUrl()) }));
 
 ocPersonRoutes.post("/setup", async (context) => {
-  const input = (await context.req.json().catch(() => ({}))) as { scopes?: unknown; minutes?: unknown };
+  const input = (await context.req.json().catch(() => ({}))) as oc.SetupOptions;
   try {
     return context.json({ ok: true, ...(await oc.issueSetup(context.get("user").id, input)) }, 201);
   } catch (error) {
@@ -1095,6 +1096,41 @@ ocPersonRoutes.delete("/apps/:id", async (context) => {
 });
 
 app.route("/v1/openconnection", ocPersonRoutes);
+
+/**
+ * The outbox, from the person's own myna (outbox.ts): GET pulls what apps
+ * queued with post:queue and marks it claimed; POST /:id/ack says what the
+ * local pacer did with it. The cloud bearer only, never the dashboard cookie:
+ * a pull changes state, and a cross-site GET must not be able to claim.
+ */
+const outboxRoutes = new Hono<{ Variables: { user: cloud.CloudUser } }>();
+
+outboxRoutes.use("*", async (context, next) => {
+  if (!hasDatabase()) return context.json({ ok: false, error: "This instance has no DATABASE_URL, so the outbox is off." }, 503);
+  const header = context.req.header("authorization") ?? "";
+  const bearer = header.startsWith("Bearer ") ? header.slice(7).trim() : "";
+  const user = bearer ? await cloud.whoami(bearer) : null;
+  if (!user) return context.json({ ok: false, error: "Unauthorized" }, 401);
+  context.set("user", user);
+  return next();
+});
+
+outboxRoutes.get("/", async (context) => {
+  const items = await outbox.pull(context.get("user").id, Number(context.req.query("limit")) || 20);
+  return context.json({ ok: true, items, claim_minutes: outbox.CLAIM_MINUTES });
+});
+
+outboxRoutes.post("/:id/ack", async (context) => {
+  const input = await context.req.json().catch(() => ({}));
+  try {
+    return context.json({ ok: true, ...(await outbox.ack(context.get("user").id, context.req.param("id"), input)) });
+  } catch (error) {
+    if (error instanceof outbox.AckError) return context.json({ ok: false, error: error.message }, error.status);
+    throw error;
+  }
+});
+
+app.route("/v1/outbox", outboxRoutes);
 
 // Porkbun webhooks: optional route segment, optional signing secret. See porkbun-callback.ts.
 const porkbunHook = async (context: { req: { param: (k: string) => string | undefined; text: () => Promise<string>; header: (k: string) => string | undefined }; json: (b: unknown, s?: never) => Response }) => {
@@ -1296,6 +1332,35 @@ ocRoutes.post("/v1/activity", limited(ocReadLimiter), scoped("activity:write"), 
   } catch (error) {
     return context.json({ error: "activity", message: (error as Error).message }, 400);
   }
+});
+
+// post:queue: the app hands myna a post; the person's own myna posts it later
+// from their computer with their own accounts (outbox.ts). 202 for a new one,
+// 200 with the same id when the idempotency key was seen before.
+ocRoutes.post("/v1/posts", scoped("post:queue"), async (context) => {
+  const connection = context.get("connection");
+  const body = await context.req.json().catch(() => null);
+  let input: outbox.OutboxInput;
+  try {
+    input = outbox.parsePostInput(body);
+  } catch (error) {
+    if (error instanceof outbox.OutboxInputError) return context.json({ error: "invalid", field: error.field, message: error.message }, 400);
+    throw error;
+  }
+  try {
+    const queued = await outbox.queuePost(connection, input);
+    return context.json({ id: queued.id, status: queued.status }, queued.created ? 202 : 200);
+  } catch (error) {
+    if (error instanceof outbox.OutboxRateLimited) {
+      return context.json({ error: "rate_limited", message: error.message }, 429, { "retry-after": String(error.retryAfter) });
+    }
+    throw error;
+  }
+});
+
+ocRoutes.get("/v1/posts/:id", limited(ocReadLimiter), scoped("post:queue"), async (context) => {
+  const post = await outbox.getPost(context.get("connection"), context.req.param("id"));
+  return post ? context.json(post) : context.json({ error: "not_found", message: "No such post on this connection." }, 404);
 });
 
 app.route("/openconnection", ocRoutes);

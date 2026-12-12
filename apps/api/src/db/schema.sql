@@ -376,6 +376,38 @@ create table if not exists oc_activity (
 
 create index if not exists oc_activity_user_idx on oc_activity(user_id, at desc);
 
+-- The redirect flow (mynaposter.com/connect?app=&scopes=&redirect_uri=&state=):
+-- the app name the person approved and where the browser was sent back to.
+alter table oc_setup_tokens add column if not exists app jsonb;
+alter table oc_setup_tokens add column if not exists redirect_uri text;
+
+-- The outbox: posts an app queued with post:queue, waiting for the person's own
+-- myna (the daemon, signed in to myna cloud) to pull them and post them with the
+-- person's own accounts. The server never holds a social credential and never
+-- posts; it only hands the text over. pending -> claimed (pulled, 10 minutes to
+-- ack or it goes back to pending) -> queued (in the local pacer) -> posted|failed.
+create table if not exists outbox (
+  id               uuid primary key default gen_random_uuid(),
+  user_id          uuid not null references users(id) on delete cascade,
+  connection_id    uuid not null references oc_access_tokens(id) on delete cascade,
+  app              text,
+  text             text not null,
+  url              text,
+  -- Comma list of networks or account ids; null means the person's default.
+  targets          text,
+  not_before       timestamptz,
+  idempotency_key  text not null,
+  status           text not null default 'pending' check (status in ('pending', 'claimed', 'queued', 'posted', 'failed')),
+  error            text,
+  claimed_at       timestamptz,
+  created_at       timestamptz not null default now(),
+  updated_at       timestamptz not null default now(),
+  unique (user_id, connection_id, idempotency_key)
+);
+
+create index if not exists outbox_user_status_idx on outbox(user_id, status, created_at);
+create index if not exists outbox_connection_created_idx on outbox(connection_id, created_at desc);
+
 -- Newsletter one-click unsubscribe. One inbox per user, a random public id
 -- the links carry; the tokens were made on the sender's machine and mean
 -- nothing here, so this table never holds an email address.

@@ -301,6 +301,11 @@ OpenConnection (an app you paste a token into, such as DefPromo, acts through my
        [--minutes 15]               use, expires; the app claims it once
   connect apps [--all] [--json]     The apps holding a connection, and their scopes
   connect revoke <id>               Cut one off; its next call is refused
+  outbox [list] [--json]            Posts apps queued with post:queue, pulled here
+                                    and posted with your own accounts
+  outbox pull                       Pull and hand them to the pacer now (the
+                                    daemon does it every 5 minutes when signed in)
+  outbox on | off                   The daemon's switch (on by default)
 
 Follow-ups (the people who replied, reposted or followed you):
   engage                            The queue: who engaged, the reply the

@@ -29,9 +29,17 @@ export const SCOPES: Record<string, string> = {
   "write:create": "Draft posts and comments in this person's voice",
   "suggest:create": "Suggest subreddits, hashtags, keywords and forums for a product",
   "activity:write": "Record a post the app made with the person's own hands",
+  "post:queue": "Queue posts that your myna posts from your computer, with your own accounts",
 };
 
-export const DEFAULT_SCOPES = Object.keys(SCOPES);
+/**
+ * Scopes that are never implied. A setup made with no scopes named gets every
+ * scope except these: handing an app the right to put words in the person's
+ * feeds has to be asked for by name.
+ */
+export const OPT_IN_SCOPES = ["post:queue"] as const;
+
+export const DEFAULT_SCOPES = Object.keys(SCOPES).filter((scope) => !(OPT_IN_SCOPES as readonly string[]).includes(scope));
 export const DEFAULT_TTL_MINUTES = 15;
 export const MAX_TTL_MINUTES = 24 * 60;
 
@@ -71,7 +79,7 @@ export function parseScopes(input: unknown): string[] {
   const raw = Array.isArray(input) ? input.map(String) : typeof input === "string" ? input.split(",") : [];
   const scopes = [...new Set(raw.map((entry) => entry.trim()).filter(Boolean))];
   for (const scope of scopes) {
-    if (!(scope in SCOPES)) throw new Error(`Unknown scope ${scope}. This bridge offers: ${DEFAULT_SCOPES.join(", ")}.`);
+    if (!(scope in SCOPES)) throw new Error(`Unknown scope ${scope}. This bridge offers: ${Object.keys(SCOPES).join(", ")}.`);
   }
   return scopes.length ? scopes : [...DEFAULT_SCOPES];
 }
@@ -116,24 +124,70 @@ const cleanApp = (input: unknown): AppInfo => {
 
 /* ------------------------------------------------------------ setup ---- */
 
+/**
+ * A web app's redirect_uri for the connect flow, or a thrown Error. https
+ * only, no fragment, no credentials: the browser carries the setup secret
+ * back in its query, so it must not ride over plain http or into a URL a
+ * third party can read.
+ */
+export function parseRedirectUri(input: unknown): URL {
+  if (typeof input !== "string" || !input.trim()) throw new Error("redirect_uri is required.");
+  let url: URL;
+  try {
+    url = new URL(input.trim());
+  } catch {
+    throw new Error("redirect_uri is not a URL.");
+  }
+  if (url.protocol !== "https:") throw new Error("redirect_uri must be https.");
+  if (url.username || url.password) throw new Error("redirect_uri must not carry credentials.");
+  if (input.length > 1000) throw new Error("redirect_uri is too long.");
+  url.hash = "";
+  return url;
+}
+
+/** Where the browser goes after the person approves: redirect_uri?setup=<secret>&state=<state>. */
+export function redirectTarget(redirectUri: URL, secret: string, state?: unknown): string {
+  const target = new URL(redirectUri.toString());
+  target.searchParams.set("setup", secret);
+  if (typeof state === "string" && state) target.searchParams.set("state", state.slice(0, 500));
+  return target.toString();
+}
+
 export interface SetupToken {
   token: string;
   claimUrl: string;
   scopes: string[];
   expires: string;
+  /** Only for the redirect flow: the full URL the browser is sent to. */
+  redirect?: string;
 }
 
-export async function issueSetup(userId: string, options: { scopes?: unknown; minutes?: unknown } = {}): Promise<SetupToken> {
+export interface SetupOptions {
+  scopes?: unknown;
+  minutes?: unknown;
+  /** The app the person approved by name (connect?app=...). */
+  app?: unknown;
+  redirect_uri?: unknown;
+  state?: unknown;
+}
+
+export async function issueSetup(userId: string, options: SetupOptions = {}): Promise<SetupToken> {
   const scopes = parseScopes(options.scopes);
   const minutes = Math.min(MAX_TTL_MINUTES, Math.max(1, Number(options.minutes) || DEFAULT_TTL_MINUTES));
+  const redirect = options.redirect_uri !== undefined && options.redirect_uri !== null && options.redirect_uri !== "" ? parseRedirectUri(options.redirect_uri) : null;
+  const requested = cleanApp(typeof options.app === "string" ? { name: options.app } : options.app);
+  if (redirect && !requested.url) requested.url = redirect.origin;
+  const app = Object.keys(requested).length ? requested : null;
   const secret = randomBytes(24).toString("base64url");
   const rows = (await db()`
-    insert into oc_setup_tokens (user_id, secret_hash, scopes, expires_at)
-    values (${userId}, ${hashToken(secret)}, ${scopes}, now() + (${minutes} || ' minutes')::interval)
+    insert into oc_setup_tokens (user_id, secret_hash, scopes, expires_at, app, redirect_uri)
+    values (${userId}, ${hashToken(secret)}, ${scopes}, now() + (${minutes} || ' minutes')::interval, ${app ? db().json(app as never) : null}, ${redirect ? redirect.toString() : null})
     returning expires_at
   `) as unknown as { expires_at: Date }[];
   const claimUrl = claimUrlFor(secret);
-  return { token: encodeSetupToken(claimUrl), claimUrl, scopes, expires: new Date(rows[0].expires_at).toISOString() };
+  const out: SetupToken = { token: encodeSetupToken(claimUrl), claimUrl, scopes, expires: new Date(rows[0].expires_at).toISOString() };
+  if (redirect) out.redirect = redirectTarget(redirect, secret, options.state);
+  return out;
 }
 
 /* ------------------------------------------------------------ claim ---- */
@@ -145,6 +199,8 @@ export interface ClaimResult {
   scopes: string[];
   profiles: string[];
   expires: string | null;
+  /** The same as `expires`, under the name the redirect-flow docs use. Always null: a connection lasts until revoked. */
+  expires_at: string | null;
   principal: { name: string };
 }
 
@@ -154,6 +210,7 @@ interface SetupRow {
   scopes: string[];
   expires_at: Date;
   claimed_at: Date | null;
+  app: AppInfo | null;
 }
 
 export async function principalName(userId: string): Promise<string> {
@@ -165,8 +222,7 @@ export async function principalName(userId: string): Promise<string> {
 }
 
 export async function claim(secret: string, appInput: unknown): Promise<ClaimResult> {
-  const app = cleanApp(appInput);
-  const rows = (await db()`select id, user_id, scopes, expires_at, claimed_at from oc_setup_tokens where secret_hash = ${hashToken(secret)}`) as unknown as SetupRow[];
+  const rows = (await db()`select id, user_id, scopes, expires_at, claimed_at, app from oc_setup_tokens where secret_hash = ${hashToken(secret)}`) as unknown as SetupRow[];
   const row = rows[0];
   if (!row) throw new ClaimError(404, "unknown", "No such setup token.");
   if (row.claimed_at) {
@@ -174,6 +230,8 @@ export async function claim(secret: string, appInput: unknown): Promise<ClaimRes
     throw new ClaimError(403, "claimed", "This setup token was already claimed. Someone else saw it; make a new one.");
   }
   if (new Date(row.expires_at).getTime() < Date.now()) throw new ClaimError(410, "expired", "This setup token expired. Make a new one.");
+  // What the person approved by name wins over what the app says at claim.
+  const app = { ...cleanApp(appInput), ...(row.app ?? {}) };
 
   // First claim wins, in one statement, so two racing claims get one token.
   const claimed = (await db()`
@@ -195,6 +253,7 @@ export async function claim(secret: string, appInput: unknown): Promise<ClaimRes
     scopes: row.scopes,
     profiles: [...PROFILES],
     expires: null,
+    expires_at: null,
     principal: { name: await principalName(row.user_id) },
   };
 }

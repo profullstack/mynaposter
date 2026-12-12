@@ -149,6 +149,8 @@ export {
 } from "./util/crypto/vault.ts";
 export { startUnlockServer, daemonRequest, borrowDaemonUnlock, unlockSocketPath } from "./core/unlock-socket.ts";
 export * as cloud from "./store/cloud.ts";
+// The outbox: posts connected apps queued on myna cloud, posted from here.
+export { runOutbox, describeOutboxTurn, outboxActive, setOutboxEnabled, composeText as outboxText, settle as settleOutbox, readLedger as readOutboxLedger, cloudOutbox, type OutboxItem, type OutboxTurn, type OutboxDeps } from "./core/outbox.ts";
 // Settings sync with myna cloud, through @profullstack/synconfig.
 export * as synconfig from "./store/synconfig.ts";
 
