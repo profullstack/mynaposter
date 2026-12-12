@@ -105,6 +105,8 @@ export interface Settings {
   newsletter: NewsletterSettings;
   /** Settings sync with myna cloud (@profullstack/synconfig): settings.json, OpenProfile, skills. */
   synconfig: SynconfigSettings;
+  /** The outbox: posts a connected app queued (OpenConnection post:queue) that this myna pulls and posts. */
+  outbox: OutboxSettings;
   /** Plugin specs: an absolute path, or a package name installed by `myna plugins add`. */
   plugins: string[];
   /**
@@ -493,6 +495,19 @@ export interface SynconfigSettings {
 
 export const DEFAULT_SYNCONFIG: SynconfigSettings = { auto: true, everyMinutes: 5 };
 
+export interface OutboxSettings {
+  /**
+   * Let the daemon pull posts that connected apps queued on myna cloud and
+   * hand them to the pacer. On by default; it only runs once signed in to
+   * myna cloud, and an account with no post:queue app has nothing to pull.
+   * `myna outbox off` is the switch.
+   */
+  enabled: boolean;
+  everyMinutes: number;
+}
+
+export const DEFAULT_OUTBOX: OutboxSettings = { enabled: true, everyMinutes: 5 };
+
 export const DEFAULT_DID: DidSettings = {
   server: "https://coinpayportal.com",
   // myna's public OAuth client at CoinPay: PKCE, loopback redirect, scopes openid profile did.
@@ -617,6 +632,7 @@ export const DEFAULT_SETTINGS: Settings = {
   outreach: { ...DEFAULT_OUTREACH },
   newsletter: newsletterSettings(undefined),
   synconfig: { ...DEFAULT_SYNCONFIG },
+  outbox: { ...DEFAULT_OUTBOX },
   plugins: [],
   directories: [],
 };
@@ -658,6 +674,7 @@ export function loadSettings(): Settings {
     outreach: { ...DEFAULT_OUTREACH, ...stored.outreach },
     newsletter: newsletterSettings(stored.newsletter),
     synconfig: { ...DEFAULT_SYNCONFIG, ...stored.synconfig },
+    outbox: { ...DEFAULT_OUTBOX, ...stored.outbox },
     skills: {
       defaults: { ...(stored.skills?.defaults ?? {}) },
       rotate: { ...(stored.skills?.rotate ?? {}) },

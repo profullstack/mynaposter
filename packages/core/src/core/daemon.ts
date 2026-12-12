@@ -26,6 +26,7 @@ import { runDueNewsletters, syncAllUnsubscribes, unsubscribePullError } from "./
 import { readNewsletters } from "../store/newsletters.ts";
 import { emailQueueStartupProblems } from "./mail/index.ts";
 import { publishDueNewsletters } from "./newsletter-publish.ts";
+import { describeOutboxTurn, outboxActive, runOutbox } from "./outbox.ts";
 import { markSessionAlerted, refreshSession, session as cloudSession, sessionHealth } from "../store/cloud.ts";
 
 export interface DaemonJob {
@@ -204,6 +205,19 @@ export function builtinJobs(log: (line: string) => void, tickMs: number): Daemon
       run: () => syncConfigOnce(),
     });
   }
+  // The outbox: posts connected apps queued on myna cloud (OpenConnection
+  // post:queue), pulled and handed to the pacer so they go out from here with
+  // this person's own accounts. Always registered, the switch read every turn
+  // (`myna outbox off` needs no restart); idle until signed in to myna cloud.
+  jobs.push({
+    id: "outbox",
+    everyMs: Math.max(60_000, settings.outbox.everyMinutes * 60_000),
+    async run() {
+      if (!outboxActive().ok) return;
+      return describeOutboxTurn(await runOutbox({ log }));
+    },
+  });
+
   // The linked brain repo: pulled at most hourly (brainDaemonTurn reads
   // settings.brain.lastPull, so a restart does not pull again). A failed pull
   // is a log line, never a crash; no brain linked is a no-op.

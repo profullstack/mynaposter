@@ -1145,6 +1145,31 @@ Posts and newsletters go out from your own machine, so that machine reports them
 endpoints are at mynaposter.com/dashboard, over the API at `/api/v1/webhooks`
 (myna cloud token), and as MCP tools (`create_webhook`, `test_webhook`, ...).
 
+## Apps that queue posts for you
+
+An app you connect at mynaposter.com/connect with the `post:queue` scope (the
+first is [bot.seo](https://bot.seo.w3bs.org)) can queue posts that **your** myna
+posts, from your computer, with your own accounts. mynaposter.com keeps the
+text until your myna picks it up; it never holds a social login and never posts.
+
+What has to be running: `myna run` (the daemon), signed in with
+`myna cloud login` as the account you approved the app with. The daemon pulls
+the outbox every 5 minutes and hands each post to the same pacer as
+`myna post`, so your skills, daily caps and gaps apply, and `myna queue` and
+`myna cancel` work on them.
+
+```
+myna outbox             # what was pulled, and what became of it
+myna outbox pull        # pull now instead of waiting for the daemon
+myna outbox off         # stop pulling (on by default once signed in)
+myna connect apps       # who holds a connection; revoke with myna connect revoke <id>
+```
+
+A connection with `post:queue` lasts until you revoke it, and its waiting posts
+are dropped when you do. One connection can queue at most 50 posts a day. The
+app-side flow (the connect redirect, the claim, `POST /openconnection/v1/posts`)
+is in [docs/outbox.md](docs/outbox.md).
+
 ## The nightly summary
 
 Once a day the daemon (`myna run`) mails a report of what myna did: sent in

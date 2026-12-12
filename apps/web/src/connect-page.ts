@@ -39,6 +39,19 @@ export function renderConnectPage(apiBase: string): string {
   <p id="signin-note" class="status" role="status" aria-live="polite"></p>
 </section>
 
+<section id="approve" class="panel" hidden>
+  <p class="fineprint">Signed in as <strong id="approve-who"></strong>.</p>
+  <h2><span id="approve-app"></span> wants to connect to your myna</h2>
+  <p>After you approve, your browser goes back to <strong id="approve-host"></strong>, which gets a connection it keeps until you revoke it on this page.</p>
+  <ul id="approve-scopes" class="scopes-list"></ul>
+  <p id="approve-queue-note" class="fineprint" hidden>Queued posts wait on mynaposter.com until your own myna picks them up: <code>myna run</code> (the daemon) signed in with <code>myna cloud login</code>. It posts them from your computer with your own accounts, paced like everything else you post. Your social logins never leave your computer.</p>
+  <div class="actions">
+    <button type="button" id="approve-yes">Approve</button>
+    <button type="button" id="approve-no" class="quiet">Deny</button>
+  </div>
+  <p id="approve-note" class="status" role="status" aria-live="polite"></p>
+</section>
+
 <section id="account" class="panel" hidden>
   <p class="fineprint">Signed in as <strong id="who"></strong>. <button type="button" id="logout" class="link-button">Sign out</button></p>
 

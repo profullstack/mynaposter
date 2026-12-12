@@ -45,7 +45,7 @@ test("the descriptor the API answers is the file the site serves", () => {
   const served = JSON.parse(readFileSync(new URL("../../web/assets/.well-known/openconnection.json", import.meta.url), "utf8"));
   expect(descriptor("https://mynaposter.com")).toEqual(served);
   expect(served.setup).toBe("https://mynaposter.com/connect");
-  expect(Object.keys(served.scopes)).toEqual(DEFAULT_SCOPES);
+  expect(Object.keys(served.scopes)).toEqual([...DEFAULT_SCOPES, "post:queue"]);
   expect(served.posts).toBeUndefined();
 });
 
@@ -87,7 +87,7 @@ test("forums come from nichedb's forums collection, one per board and forum, and
     );
   }) as unknown as typeof fetch;
   expect(await forumsFor(["self hosting", "podcast"], fake)).toEqual([
-    { name: "Announcements on tsbb.dev", url: "https://tsbb.pwa.pit.world/f/announcements" },
+    { name: "Announcements on tsbb.pwa.pit.world", url: "https://tsbb.pwa.pit.world/f/announcements" },
     { name: "News on bbs.hqtui.com", url: "https://bbs.hqtui.com/f/news" },
   ]);
   expect(await forumsFor([], fake)).toEqual([]);

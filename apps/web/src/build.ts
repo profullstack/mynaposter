@@ -515,6 +515,21 @@ The package @profullstack/myna-mcp exposes myna_accounts, myna_networks, myna_sk
 myna_preview, myna_post, myna_schedule, myna_queue, myna_cancel, myna_history, myna_draft,
 myna_timeline and myna_search. There is deliberately no login tool: connecting an account needs a
 password or a browser flow and belongs to a person.
+
+## Apps that queue posts (OpenConnection post:queue)
+
+A web app can queue posts that the person's own myna posts from their computer with their own
+accounts; mynaposter.com never holds a social credential. Send the browser to
+https://mynaposter.com/connect?app=<name>&scopes=post:queue&redirect_uri=<https url>&state=<opaque>;
+after approval it lands on redirect_uri?setup=<secret>&state=<state>. Claim once from the server:
+POST https://mynaposter.com/api/openconnection/claim/<secret> returns {token, scopes, expires_at: null}
+(the token lasts until the person revokes it). Queue: POST
+https://mynaposter.com/api/openconnection/v1/posts with Authorization: Bearer <token> and
+{text (<= 2000), url?, targets? (comma networks; omitted = the person's default), not_before? (ISO),
+idempotency_key} -> 202 {id, status}, 200 for a repeated key, 429 past 50 a day. Status: GET
+/api/openconnection/v1/posts/<id> -> {id, status: pending|claimed|queued|posted|failed, error}.
+The person needs myna running (\`myna run\`) and signed in (\`myna cloud login\`). Full guide:
+https://github.com/profullstack/mynaposter/blob/main/docs/outbox.md
 `,
 );
 
