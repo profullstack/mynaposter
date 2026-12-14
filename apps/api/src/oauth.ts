@@ -453,6 +453,10 @@ function newUserCode(): string {
   }
   return `${value.slice(0, 5)}-${value.slice(5)}`;
 }
+/** The form a user code is hashed in: the dash and any spaces or case the person typed are not part of it. */
+export function normalizeUserCode(code: string): string {
+  return code.replace(/[^A-Za-z0-9]/g, "").toUpperCase();
+}
 
 oauthRoutes.post("/device_authorization", async (context) => {
   const form = new URLSearchParams(await context.req.text());
@@ -462,7 +466,7 @@ oauthRoutes.post("/device_authorization", async (context) => {
   const id = randomUUID();
   await db()`
     insert into oauth_device_codes (id, device_code_hash, user_code_hash, client_id, expires_at, interval_seconds)
-    values (${id}, ${hashToken(deviceCode)}, ${hashToken(userCode)}, ${CLI_CLIENT_ID}, now() + make_interval(secs => ${DEVICE_CODE_SECONDS}), ${DEVICE_POLL_SECONDS})
+    values (${id}, ${hashToken(deviceCode)}, ${hashToken(normalizeUserCode(userCode))}, ${CLI_CLIENT_ID}, now() + make_interval(secs => ${DEVICE_CODE_SECONDS}), ${DEVICE_POLL_SECONDS})
   `;
   const forwarded = context.req.header("x-forwarded-prefix");
   const pagePath = apiPath(context.req.url, "/device", forwarded);
@@ -503,7 +507,7 @@ oauthRoutes.post("/device", async (context) => {
   const cookie = /^[0-9a-f-]{36}$/i.test(cookieId) ? readCookie(context.req.header("cookie"), cookieName) : "";
   const prefix = apiPrefix(context.req.url, context.req.header("x-forwarded-prefix"));
   if (!csrf || !sameSecret(cookie, csrf)) return page(context, "Sign-in expired", "<p class=\"error\">This page expired. Open the device link again.</p>", 400);
-  const userCode = (form.get("user_code") ?? "").replace(/[^A-Za-z0-9]/g, "").toUpperCase();
+  const userCode = normalizeUserCode(form.get("user_code") ?? "");
   const digest = hashToken(userCode);
   const devices = userCode.length === 10 ? await db()`
     select id, status from oauth_device_codes where user_code_hash = ${digest} and client_id = ${CLI_CLIENT_ID} and expires_at > now()
