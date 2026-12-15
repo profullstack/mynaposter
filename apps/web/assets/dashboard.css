@@ -13,7 +13,7 @@ main.dash code { word-break: break-word; }
 main.dash .panel { margin-top: 24px; padding: 20px; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; }
 main.dash form { display: grid; gap: 6px; margin-top: 16px; max-width: 26rem; }
 main.dash label { font-size: 14px; color: var(--muted); margin-top: 8px; }
-main.dash input[type="email"], main.dash input[type="password"], main.dash input[type="url"], main.dash input[type="text"] {
+main.dash select, main.dash input[type="email"], main.dash input[type="password"], main.dash input[type="url"], main.dash input[type="text"] {
   font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; width: 100%;
 }
 
@@ -74,3 +74,8 @@ main.dash .deliveries { font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, Cons
   main.dash .actions > * { flex: 1 1 auto; text-align: center; }
   main.dash .actions .note { flex-basis: 100%; text-align: left; }
 }
+
+/* Connected accounts: a hidden form stays hidden though forms are grid. */
+main.dash [hidden] { display: none !important; }
+main.dash #conn-fields { display: grid; gap: 6px; }
+main.dash .conn .line { display: flex; gap: 10px; align-items: baseline; }

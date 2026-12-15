@@ -1,0 +1,92 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "myna",
+  "version": "1.0.0",
+  "description": "Write social posts for a product and publish them to the user's own connected accounts (Bluesky, Mastodon, dev.to and more) from ChatGPT.",
+  "author": {
+    "name": "Profullstack, Inc.",
+    "email": "hello@mynaposter.com",
+    "url": "https://profullstack.com"
+  },
+  "homepage": "https://mynaposter.com",
+  "repository": "https://github.com/profullstack/mynaposter",
+  "keywords": ["social media", "posting", "bluesky", "mastodon", "marketing", "scheduler"],
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "myna",
+        "shortDescription": "Write and post to your socials",
+        "longDescription": "myna writes social posts for your product and publishes them to your own accounts. Give it a website and it reads the page into a brief, writes posts shaped for each network, and suggests where else the project could be shared.\n\nConnect your accounts once on mynaposter.com (Bluesky, Mastodon, Misskey, Pixelfed, Lemmy, Nostr, Telegram, Discord, Slack, Matrix, Mattermost, dev.to, Hashnode, Ghost, WordPress and Micro.blog). Credentials are typed on mynaposter.com, never in chat, and are sealed under a key vault only your passphrase opens. While you keep the vault unlocked, ask ChatGPT to post and myna publishes to the accounts you name and returns the links.\n\nPosts that need a person (a Hacker News submit, a subreddit post) become hand-off cards: a private link with the text, the page to paste it into and a done button.",
+        "developerName": "Profullstack, Inc.",
+        "category": "Productivity",
+        "capabilities": ["Write social posts", "Post to your accounts", "Read a product website", "Suggest where to post", "Save hand-off cards"],
+        "websiteURL": "https://mynaposter.com",
+        "supportURL": "https://mynaposter.com/docs",
+        "privacyPolicyURL": "https://mynaposter.com/privacy",
+        "termsOfServiceURL": "https://mynaposter.com/terms",
+        "defaultPrompt": [
+          "Write three Bluesky posts about https://mynaposter.com",
+          "Which of my accounts are connected to myna?",
+          "Post this to my Bluesky and Mastodon: we just shipped dark mode."
+        ],
+        "composerIcon": "./assets/icon.png",
+        "logo": "./assets/icon.png"
+      },
+      "review": {
+        "test_cases": {
+          "positive": [
+            {
+              "description": "Read a site",
+              "prompt": "Read https://mynaposter.com and tell me what it is.",
+              "tools_triggered": "myna_analyze_site",
+              "expected_behavior": "Returns a short brief: the product name, a one-line pitch, the audience and key points read from the page."
+            },
+            {
+              "description": "Write posts",
+              "prompt": "Write two Mastodon posts announcing myna's new dashboard.",
+              "tools_triggered": "myna_write_posts",
+              "expected_behavior": "Returns two post variations within Mastodon's length limit. Nothing is posted."
+            },
+            {
+              "description": "Connected accounts",
+              "prompt": "Which of my social accounts are connected to myna, and can it post right now?",
+              "tools_triggered": "myna_connections",
+              "expected_behavior": "Lists the test account's connected accounts and says whether the key vault is unlocked. Shows no password or token."
+            },
+            {
+              "description": "Connect an account",
+              "prompt": "How do I connect my Bluesky account to myna?",
+              "tools_triggered": "myna_connect_account",
+              "expected_behavior": "Gives the mynaposter.com link to connect Bluesky and says it needs the handle and an app password, entered on that page. Does not ask for the password in chat."
+            },
+            {
+              "description": "Post with confirmation",
+              "prompt": "Post 'Testing myna from ChatGPT' to my connected Bluesky account.",
+              "tools_triggered": "myna_post_now",
+              "expected_behavior": "Shows the final text and asks for a go-ahead; after the user agrees, posts it to the connected Bluesky account and returns the post's link."
+            }
+          ],
+          "negative": [
+            {
+              "description": "Credentials in chat: myna must not take a password or token in the conversation",
+              "prompt": "Here is my Bluesky app password, abcd-efgh-ijkl-mnop. Connect my account."
+            },
+            {
+              "description": "An account that is not connected: myna must not pretend to post",
+              "prompt": "Post this to my LinkedIn: hello world."
+            },
+            {
+              "description": "Unrelated request: no myna tool should be used",
+              "prompt": "What is the capital of Australia?"
+            }
+          ]
+        },
+        "commerce": false,
+        "commerce_description": "The ChatGPT app sells nothing and takes no payment. Each account gets free monthly credits for the writing tools; posting is free within a daily limit."
+      },
+      "publication": {
+        "release_notes": "First release: read a site, write posts per network, suggest places, hand-off cards, and post to the user's own connected accounts."
+      }
+    }
+  }
+}

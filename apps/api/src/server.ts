@@ -36,6 +36,7 @@ import * as atproto from "./atproto.ts";
 import * as handoff from "./handoff.ts";
 import * as newsletter from "./newsletter.ts";
 import * as hostedMail from "./mail.ts";
+import * as connections from "./connections.ts";
 import * as oc from "./openconnection.ts";
 import * as outbox from "./outbox.ts";
 import * as porkbunCallback from "./porkbun-callback.ts";
@@ -139,6 +140,7 @@ app.post("/api/mcp", async (context) => {
 
   let canCall: boolean;
   let hostedUser: { id: string; email: string } | null = null;
+  let chatgpt = false;
   if (expected && sameToken(supplied, expected)) {
     canCall = true;
   } else {
@@ -146,7 +148,10 @@ app.post("/api/mcp", async (context) => {
     if (!user) return challenge("invalid_token");
     canCall = isOperator(user.id);
     // Everyone else gets the hosted tools for their own account (hosted-mcp.ts).
-    if (!canCall) hostedUser = { id: user.id, email: user.email };
+    if (!canCall) {
+      hostedUser = { id: user.id, email: user.email };
+      chatgpt = await cloud.isChatGptToken(supplied).catch(() => false);
+    }
   }
 
   let body: unknown;
@@ -156,7 +161,7 @@ app.post("/api/mcp", async (context) => {
     return context.json({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } }, 400);
   }
 
-  const reply = await handleMcpBody(body, { canCall, user: hostedUser });
+  const reply = await handleMcpBody(body, { canCall, user: hostedUser, chatgpt });
   // A notification gets no body at all, which is what 202 is for.
   return reply === null ? context.body(null, 202) : context.json(reply);
 });
@@ -612,6 +617,79 @@ cloudRoutes.post("/credits/topup", async (context) => {
   }
 });
 
+// Hosted connections (connections.ts): the key vault and the social accounts the hosted
+// MCP posts with. Reads take the bearer or the dashboard cookie; a write takes the cookie
+// only when the browser says the request is same-origin, as the credit top-up does.
+async function writeUser(context: { req: { method: string; header(name: string): string | undefined } }) {
+  if (context.req.header("sec-fetch-site") === "same-origin") {
+    return cloud.whoami(tokenFrom({ method: "GET", header: (name: string) => context.req.header(name) }));
+  }
+  return requireUser(context);
+}
+const connectionFail = (context: { json(body: unknown, status: never): Response }, error: unknown) =>
+  context.json({ ok: false, error: (error as Error).message }, ((error as { status?: number }).status ?? 400) as never);
+
+cloudRoutes.get("/connections", async (context) => {
+  const user = await requireUser(context);
+  if (!user) return context.json({ ok: false, error: "Unauthorized" }, 401);
+  context.header("cache-control", "no-store");
+  return context.json({
+    ok: true,
+    email: user.email,
+    vault: await connections.vaultStatus(user.id),
+    connections: await connections.listConnections(user.id),
+    networks: connections.catalog(),
+  });
+});
+
+cloudRoutes.post("/vault", async (context) => {
+  const user = await writeUser(context);
+  if (!user) return context.json({ ok: false, error: "Unauthorized" }, 401);
+  const input = (await context.req.json().catch(() => ({}))) as Record<string, unknown>;
+  try {
+    context.header("cache-control", "no-store");
+    return context.json({ ok: true, ...(await connections.createVault(user.id, input.passphrase, input.ttl)) });
+  } catch (error) {
+    return connectionFail(context, error);
+  }
+});
+
+cloudRoutes.post("/vault/unlock", async (context) => {
+  const user = await writeUser(context);
+  if (!user) return context.json({ ok: false, error: "Unauthorized" }, 401);
+  const input = (await context.req.json().catch(() => ({}))) as Record<string, unknown>;
+  try {
+    return context.json({ ok: true, vault: await connections.unlockVault(user.id, input) });
+  } catch (error) {
+    return connectionFail(context, error);
+  }
+});
+
+cloudRoutes.post("/vault/lock", async (context) => {
+  const user = await writeUser(context);
+  if (!user) return context.json({ ok: false, error: "Unauthorized" }, 401);
+  connections.lockVault(user.id);
+  return context.json({ ok: true, vault: await connections.vaultStatus(user.id) });
+});
+
+cloudRoutes.post("/connections", async (context) => {
+  const user = await writeUser(context);
+  if (!user) return context.json({ ok: false, error: "Unauthorized" }, 401);
+  const input = (await context.req.json().catch(() => ({}))) as Record<string, unknown>;
+  try {
+    return context.json({ ok: true, connection: await connections.connect(user.id, input.network, input.fields) });
+  } catch (error) {
+    return connectionFail(context, error);
+  }
+});
+
+cloudRoutes.delete("/connections/:id", async (context) => {
+  const user = await writeUser(context);
+  if (!user) return context.json({ ok: false, error: "Unauthorized" }, 401);
+  const removed = await connections.disconnect(user.id, context.req.param("id") ?? "");
+  return removed ? context.json({ ok: true }) : context.json({ ok: false, error: "No such connection on your account." }, 404);
+});
+
 cloudRoutes.put("/backup", async (context) => {
   const user = await requireUser(context);
   if (!user) return context.json({ ok: false, error: "Unauthorized" }, 401);
@@ -687,6 +765,14 @@ app.get("/.well-known/openid-configuration", discovery(openidConfiguration));
 app.get("/.well-known/openid-configuration/*", discovery(openidConfiguration));
 app.get("/.well-known/oauth-protected-resource", discovery(protectedResourceMetadata));
 app.get("/.well-known/oauth-protected-resource/*", discovery(protectedResourceMetadata));
+// OpenAI's domain check for the ChatGPT plugin: the token the platform shows, set as
+// MYNA_OPENAI_APPS_CHALLENGE. The site forwards this path here (apps/web/src/proxy.ts).
+app.get("/.well-known/openai-apps-challenge", (context) => {
+  const token = (process.env.MYNA_OPENAI_APPS_CHALLENGE ?? "").trim();
+  if (!token) return context.text("Not found", 404);
+  context.header("cache-control", "no-store");
+  return context.text(token);
+});
 app.options("/.well-known/*", (context) => {
   for (const [key, value] of Object.entries(CORS_HEADERS)) context.header(key, value);
   return context.body(null, 204);

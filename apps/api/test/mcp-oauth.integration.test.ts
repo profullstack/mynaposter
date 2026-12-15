@@ -177,7 +177,9 @@ it("runs the whole PKCE flow: consent names the client, code + iss, form token, 
   delete process.env.MYNA_MCP_OPERATORS;
   const refused = (await (await rpc("tools/call", tokens.access_token, { name: "myna_networks", arguments: {} })).json()) as { result: { isError: boolean; content: { text: string }[] } };
   expect(refused.result.isError).toBe(true);
-  expect(refused.result.content[0]!.text).toContain("operator");
+  // A non-operator gets the hosted tools (hosted-mcp.ts); an operator tool is not among them.
+  expect(refused.result.content[0]!.text).toContain("Unknown tool myna_networks");
+  expect(refused.result.content[0]!.text).toContain("myna_post_now");
   process.env.MYNA_MCP_OPERATORS = `00000000-0000-0000-0000-000000000000, ${user.id}`;
   const allowed = (await (await rpc("tools/call", tokens.access_token, { name: "myna_networks", arguments: {} })).json()) as { result: { isError?: boolean } };
   expect(allowed.result.isError).toBeFalsy();

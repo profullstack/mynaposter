@@ -26,10 +26,13 @@ Page: https://mynaposter.com/pricing
   myna writes social media posts for you. Give it your product's website and it reads it into a
   brief; ask for posts and it writes ready-to-post variations shaped for Bluesky, LinkedIn, X,
   Mastodon, Threads, Reddit, Hacker News, dev.to and more, or a reply to a thread you paste. It
-  can suggest where a project should be posted. Nothing is posted for you from the cloud: save
-  the draft you like as a hand-off card, a private link you open on your phone or laptop to copy
-  the text, open the network's composer and mark it done. Your social accounts never reach our
-  servers. To post automatically, run myna on your own computer (terminal app, CLI or desktop).
+  can suggest where a project should be posted. To have it post for you, connect your own
+  accounts on mynaposter.com (Bluesky, Mastodon, Misskey, Pixelfed, Lemmy, Nostr, Telegram,
+  Discord, Slack, Matrix, Mattermost, dev.to, Hashnode, Ghost, WordPress, Micro.blog): you type
+  the credentials there, never in chat, and they are sealed under a key vault only your
+  passphrase opens. While you keep the vault unlocked, ask and myna posts to the accounts you
+  name and returns the links. Or save the draft as a hand-off card, a private link you open on
+  your phone to copy the text, open the network's composer and mark it done.
   Pricing: 100 free credits every month; reading a site, writing posts and suggesting places cost
   1 credit each; more credits are $0.01 each with CoinPay (crypto or PayPal). Made by Profullstack, Inc.
 - **Categories:** Sales and marketing, Productivity, Communication, Creative
@@ -46,9 +49,10 @@ Page: https://mynaposter.com/pricing
 3. **Where to post** — "Where should I post about a terminal social media manager? Then write a Reddit post for the best subreddit, with a title."
 4. **Reply** — "Write a helpful reply to this Hacker News comment about cross-posting tools: <paste>."
 5. **Credits** — "How many myna credits do I have left?" / "Give me a link to buy $5 of myna credits."
+6. **Connect and post** — "Which of my accounts are connected to myna?" then "Post this to my Bluesky: we shipped dark mode." (myna_connections, myna_post_now; the account connects at mynaposter.com/dashboard#connections, never in chat)
 
 Prerequisites: a free myna account (create one on the sign-in screen). Read/write: read_write
-(it creates and deletes the account's own hand-off cards; it posts nothing anywhere).
+(hand-off cards, connected accounts, and myna_post_now publishes to the user's own connected accounts).
 
 ## Reviewer access
 
@@ -86,3 +90,19 @@ is verified; the developer identity is separate).
   `https://mynaposter.com/.well-known/openai-apps-challenge` (add it to `apps/web` assets and deploy).
 - Tool annotations: explicit booleans are already on every tool.
 - Listing copy, use cases, privacy, terms, support and reviewer access: as above.
+
+## ChatGPT plugin package
+
+`integrations/openai-plugin/` (plugin.json, mcp.json, assets/icon.png), built and checked by
+`node scripts/openai-plugin.mjs integrations/openai-plugin dist/openai-plugin` (copied from
+c0mpute). The ChatGPT connector gets every hosted tool except `myna_buy_credits`: OpenAI's app
+rules bar selling digital goods, so `cloud.isChatGptToken` drops it for tokens whose OAuth
+client redirects to chatgpt.com, and the listing says `commerce: false`.
+
+Domain verification: set `MYNA_OPENAI_APPS_CHALLENGE` on the API to the token the OpenAI
+platform shows; `https://mynaposter.com/.well-known/openai-apps-challenge` then serves it.
+
+Still needed before upload (a person): the publisher's Persona developer identity on
+platform.openai.com, and `review.demo_recording_url` (a walkthrough video of connect + post).
+Reviewer: the same test account, with a Bluesky test account connected and its vault unlocked
+for 7 days just before submitting (a restart locks it; unlock again if review stalls).

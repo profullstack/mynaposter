@@ -78,6 +78,7 @@
     reset.hidden = true;
     signin.hidden = false;
     hooksSection.hidden = true;
+    document.dispatchEvent(new Event("myna:signed-out"));
     signinNote.textContent = message || "";
     cards = [];
     list.textContent = "";
@@ -94,6 +95,7 @@
     who.textContent = email;
     who.hidden = false;
     signout.hidden = false;
+    document.dispatchEvent(new Event("myna:signed-in"));
     await Promise.all([load(), loadHooks()]);
   }
 

@@ -39,14 +39,19 @@ const fail = (id: JsonRpcRequest["id"], code: number, message: string) => ({
 export interface McpCaller {
   canCall: boolean;
   user?: HostedUser | null;
+  /** A ChatGPT connector: no credit checkout tool (OpenAI bars selling digital goods in apps). */
+  chatgpt?: boolean;
 }
 
 const HOSTED_INSTRUCTIONS =
   "myna writes social media posts. myna_analyze_site reads a product's website into a brief; myna_write_posts " +
   "writes ready-to-post variations shaped for a network; myna_suggest_places lists places a project could be posted; " +
   "myna_save_handoff saves a draft as a hand-off card (a private link to copy the text, open the network and mark it done). " +
-  "Nothing is posted from this server. The three AI tools cost 1 credit each; myna_account shows the balance and " +
-  "myna_buy_credits creates a CoinPay checkout link for more.";
+  "To post for the user, they connect their own accounts on mynaposter.com (myna_connect_account gives the link; never ask " +
+  "for passwords or tokens in chat). myna_connections lists what is connected and whether their key vault is unlocked; " +
+  "myna_post_now publishes immediately to the accounts named and several networks cannot delete afterwards, so show the " +
+  "final text and get the user's go-ahead first. The three AI tools cost 1 credit each; posting is free within a daily limit; " +
+  "myna_account shows the balance.";
 
 /**
  * Handle one JSON-RPC message.
@@ -81,7 +86,7 @@ export async function handleMcp(message: JsonRpcRequest, caller: McpCaller = { c
 
     case "tools/list":
       // resultType, ttlMs and cacheScope: Claude Code's client rejects a list without all three.
-      if (!caller.canCall && caller.user) return ok(id, { tools: hostedToolList(), resultType: "complete", ttlMs: 300_000, cacheScope: "public" });
+      if (!caller.canCall && caller.user) return ok(id, { tools: hostedToolList({ chatgpt: caller.chatgpt }), resultType: "complete", ttlMs: 300_000, cacheScope: "public" });
       return ok(id, { tools: TOOLS, resultType: "complete", ttlMs: 300_000, cacheScope: "public" });
 
     case "tools/call": {
@@ -89,7 +94,7 @@ export async function handleMcp(message: JsonRpcRequest, caller: McpCaller = { c
       if (!name) return fail(id, -32602, "tools/call needs a tool name");
       const args = (params.arguments ?? {}) as Record<string, unknown>;
       if (!caller.canCall) {
-        if (caller.user) return ok(id, await callHostedTool(caller.user, name, args));
+        if (caller.user) return ok(id, await callHostedTool(caller.user, name, args, { chatgpt: caller.chatgpt }));
         return ok(id, { content: [{ type: "text", text: "Sign in to use myna's tools." }], isError: true });
       }
       return ok(id, await callTool(name, args));
