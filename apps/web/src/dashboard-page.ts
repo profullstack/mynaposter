@@ -24,7 +24,7 @@ export function renderDashboardPage(apiBase: string, version = ""): string {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Dashboard &mdash; myna</title>
-<meta name="description" content="Your myna hand-off queue and webhooks: the posts only you can make, ready to copy, paste and mark done.">
+<meta name="description" content="Your myna hand-off queue, connected accounts and webhooks.">
 <meta name="robots" content="noindex, nofollow">
 <meta name="color-scheme" content="dark">
 <link rel="canonical" href="https://mynaposter.com/dashboard">
@@ -114,7 +114,55 @@ export function renderDashboardPage(apiBase: string, version = ""): string {
   </form>
 </section>
 
+<section id="connections" hidden aria-labelledby="connections-title">
+  <h2 id="connections-title" class="later">Connected accounts</h2>
+  <p class="fineprint">Connect your own accounts so myna in ChatGPT, Claude or any MCP client can post for you. Credentials are sealed under a key vault only your passphrase (or the recovery key) opens. While the vault is unlocked the server holds its key in memory; locking it, the timer running out or a server restart closes it again, and posting stops until you unlock.</p>
+  <p id="conn-note" class="note" role="status" aria-live="polite"></p>
+
+  <form id="vault-create-form" class="panel" novalidate hidden>
+    <h3>Create your key vault</h3>
+    <label for="vault-pass">Passphrase (at least 10 characters, not your myna password)</label>
+    <input id="vault-pass" type="password" autocomplete="new-password" minlength="10" required>
+    <label for="vault-pass-again">Passphrase, again</label>
+    <input id="vault-pass-again" type="password" autocomplete="new-password" minlength="10" required>
+    <label for="vault-ttl">Keep it unlocked for</label>
+    <select id="vault-ttl"><option value="8h" selected>8 hours</option><option value="1d">1 day</option><option value="3d">3 days</option><option value="7d">7 days</option></select>
+    <div class="actions"><button type="submit">Create vault</button></div>
+  </form>
+
+  <div id="vault-recovery" class="secret-box" hidden>
+    <p><strong>Your recovery key.</strong> Save it somewhere safe now: it is shown once, and it is the only way back in if you forget the passphrase.</p>
+    <div class="actions"><code id="vault-recovery-key" class="secret"></code><button id="vault-recovery-hide" type="button" class="linkish">I saved it</button></div>
+  </div>
+
+  <form id="vault-unlock-form" class="panel" novalidate hidden>
+    <h3>Unlock your key vault</h3>
+    <label for="vault-unlock-pass">Passphrase (or a new one, when you use the recovery key)</label>
+    <input id="vault-unlock-pass" type="password" autocomplete="current-password" required>
+    <label for="vault-recovery-input">Recovery key (only if you forgot the passphrase)</label>
+    <input id="vault-recovery-input" type="text" autocomplete="off" spellcheck="false">
+    <label for="vault-unlock-ttl">Keep it unlocked for</label>
+    <select id="vault-unlock-ttl"><option value="8h" selected>8 hours</option><option value="1d">1 day</option><option value="3d">3 days</option><option value="7d">7 days</option></select>
+    <div class="actions"><button type="submit">Unlock</button></div>
+  </form>
+
+  <div id="vault-open" hidden><p class="fineprint"><span id="vault-until"></span> <button id="vault-lock" type="button" class="linkish">Lock now</button></p></div>
+
+  <ol id="conn-list" class="cards"></ol>
+  <p id="conn-empty" class="fineprint" hidden>No accounts connected yet.</p>
+
+  <form id="conn-form" class="panel" novalidate hidden>
+    <h3>Connect an account</h3>
+    <label for="conn-network">Network</label>
+    <select id="conn-network"></select>
+    <p id="conn-how" class="fineprint"></p>
+    <div id="conn-fields"></div>
+    <div class="actions"><button id="conn-add" type="submit">Connect</button></div>
+    <p id="conn-form-note" class="note" role="alert"></p>
+  </form>
+</section>
+
 <noscript><p class="fineprint">The dashboard needs JavaScript. In a terminal, <code>myna handoff list</code> shows the same cards.</p></noscript>
 </main>
-<script src="/dashboard.js${v}"></script></body></html>`;
+<script src="/dashboard.js${v}"></script><script src="/connections.js${v}"></script></body></html>`;
 }

@@ -409,6 +409,7 @@ writeFileSync(join(out, "handoff", "index.html"), renderHandoffPage(cloud.DEFAUL
 const dashboardVersion = createHash("sha256")
   .update(readFileSync(join(root, "assets", "dashboard.js")))
   .update(readFileSync(join(root, "assets", "dashboard.css")))
+  .update(readFileSync(join(root, "assets", "connections.js")))
   .digest("hex")
   .slice(0, 10);
 writeFileSync(join(out, "dashboard.html"), renderDashboardPage("/api", dashboardVersion));
@@ -550,6 +551,7 @@ for (const asset of [
   "handoff.css",
   "dashboard.js",
   "dashboard.css",
+  "connections.js",
   "connect.js",
   "connect.css",
   "pricing.js",

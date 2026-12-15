@@ -4,15 +4,20 @@
  *
  * The operator's server (packages/mcp) posts as the instance's own connected
  * accounts, so only operators may call it. Everyone else gets these tools,
- * which act on THEIR OWN cloud data and never hold their social credentials
- * (the server never stores them; see the accounts table note in schema.sql):
+ * which act on THEIR OWN cloud data. Social credentials never pass through a
+ * tool; the ones a person connects are sealed under their own key vault
+ * (connections.ts):
  *
  *   - AI: read a site, write post variations for a network, suggest where to
  *     post. One credit per call (free monthly allowance, then pay as you go).
  *   - Hand-off cards: save a ready-to-post draft as a card with a link the
  *     person opens on their phone to copy, open the network and mark done.
  *     Their own myna (TUI/CLI/desktop) posts automatically.
- *   - Credits: balance and a CoinPay top-up link.
+ *   - Credits: balance and a CoinPay top-up link (left out for ChatGPT).
+ *   - Connections (connections.ts): the person connects their own social
+ *     accounts on mynaposter.com/dashboard, sealed under a key vault only they
+ *     can open; while it is unlocked, myna_post_now posts with them. Secrets are
+ *     never asked for or returned through these tools.
  */
 import {
   fetchPage,
@@ -26,6 +31,7 @@ import {
 import * as handoff from "./handoff.ts";
 import * as credits from "./credits.ts";
 import * as webhooks from "./webhooks.ts";
+import * as connections from "./connections.ts";
 
 export interface HostedUser {
   id: string;
@@ -252,6 +258,96 @@ export const HOSTED_TOOLS: HostedTool[] = [
     },
   },
   {
+    name: "myna_connections",
+    title: "Connected accounts",
+    description:
+      "Lists the social accounts connected to this myna account (network, handle, when last used), whether the key vault that seals them is unlocked and until when, and the networks that can be connected. Never returns a credential.",
+    inputSchema: { type: "object", properties: {} },
+    hints: READ,
+    cost: 0,
+    async run(user) {
+      const vault = await connections.vaultStatus(user.id);
+      return {
+        vault,
+        connections: (await connections.listConnections(user.id)).map((c) => ({ account: `${c.network}:${c.handle}`, ...c })),
+        connectable_networks: connections.catalog().map((n) => n.id),
+        manage_url: connections.connectUrl(),
+        note: !vault.exists
+          ? "No key vault yet: the user creates one at manage_url, then connects accounts there."
+          : vault.unlocked
+            ? "Ready to post with myna_post_now."
+            : "The vault is locked, so myna cannot post. The user unlocks it at manage_url.",
+      };
+    },
+  },
+  {
+    name: "myna_connect_account",
+    title: "Link to connect an account",
+    description:
+      "Returns the mynaposter.com link where the user connects a social account (Bluesky, Mastodon, Misskey, Pixelfed, Lemmy, Nostr, Telegram, Discord, Slack, Matrix, Mattermost, dev.to, Hashnode, Ghost, WordPress, Micro.blog) and what that network asks for. The user types credentials on that page, never in chat.",
+    inputSchema: {
+      type: "object",
+      properties: { network: { type: "string", description: "Network id, e.g. bluesky or mastodon. Leave out for the full list." } },
+    },
+    hints: READ,
+    cost: 0,
+    async run(_user, args) {
+      const all = connections.catalog();
+      const id = str(args.network, 40).toLowerCase();
+      const one = id ? all.find((n) => n.id === id) : undefined;
+      if (id && !one) {
+        return { error: `${id} cannot be connected from the web yet.`, connectable_networks: all.map((n) => n.id), url: connections.connectUrl() };
+      }
+      return one
+        ? { url: connections.connectUrl(one.id), network: one.id, name: one.name, needs: one.fields.map((f) => f.label), how: one.how }
+        : { url: connections.connectUrl(), networks: all.map((n) => ({ id: n.id, name: n.name, how: n.how })) };
+    },
+  },
+  {
+    name: "myna_disconnect_account",
+    title: "Disconnect an account",
+    description: "Removes one connected social account from myna and deletes its sealed credentials. The account itself on the network is untouched.",
+    inputSchema: {
+      type: "object",
+      properties: { id: { type: "string", description: "The connection id from myna_connections (hc_...)." } },
+      required: ["id"],
+    },
+    hints: DELETE,
+    cost: 0,
+    async run(user, args) {
+      const id = str(args.id, 100);
+      if (!id) throw new Error("myna_disconnect_account needs the connection id from myna_connections.");
+      if (!(await connections.disconnect(user.id, id))) throw new Error("No such connection on your account.");
+      return { disconnected: true };
+    },
+  },
+  {
+    name: "myna_post_now",
+    title: "Post to connected accounts",
+    description:
+      "Publishes text right away to one or more of the user's connected accounts, shaped for each network (length limits, threads, titles for blogs). Returns each post's link or the network's error. Posts are public and some networks cannot delete them, so show the final text and get the user's go-ahead first. Free, within a daily limit per account.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        accounts: {
+          type: "array",
+          items: { type: "string" },
+          description: "Connected accounts to post to: a connection id, network:handle, or a network name when only one account on it is connected. Up to 10.",
+        },
+        text: { type: "string", description: "The post text, final wording." },
+        title: { type: "string", description: "Title for blog networks (dev.to, Hashnode, Ghost, WordPress). Optional." },
+      },
+      required: ["accounts", "text"],
+    },
+    hints: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+    cost: 0,
+    async run(user, args) {
+      const accounts = Array.isArray(args.accounts) ? args.accounts.map(String) : typeof args.accounts === "string" ? args.accounts.split(",") : [];
+      const results = await connections.postNow(user.id, { accounts, text: String(args.text ?? ""), title: typeof args.title === "string" ? args.title : null });
+      return { posted: results.filter((r) => r.ok).length, failed: results.filter((r) => !r.ok).length, results };
+    },
+  },
+  {
     name: "myna_buy_credits",
     title: "Buy credits",
     description:
@@ -266,9 +362,13 @@ export const HOSTED_TOOLS: HostedTool[] = [
   },
 ];
 
+/** Tools a ChatGPT connector does not get: OpenAI's app rules bar selling digital goods. */
+const NOT_FOR_CHATGPT = new Set(["myna_buy_credits"]);
+const toolsFor = (opts: { chatgpt?: boolean } = {}) => (opts.chatgpt ? HOSTED_TOOLS.filter((t) => !NOT_FOR_CHATGPT.has(t.name)) : HOSTED_TOOLS);
+
 /** tools/list for a signed-in non-operator: names, schemas, titles and the annotations directories require. */
-export function hostedToolList(): object[] {
-  return HOSTED_TOOLS.map((t) => ({
+export function hostedToolList(opts: { chatgpt?: boolean } = {}): object[] {
+  return toolsFor(opts).map((t) => ({
     name: t.name,
     title: t.title,
     description: t.description,
@@ -284,9 +384,10 @@ const text = (value: unknown, isError = false) => ({
 });
 
 /** Run one hosted tool for `user`, metering it. Always resolves to an MCP tool result. */
-export async function callHostedTool(user: HostedUser, name: string, args: Json): Promise<object> {
-  const tool = HOSTED_TOOLS.find((t) => t.name === name);
-  if (!tool) return text(`Unknown tool ${name}. Tools: ${HOSTED_TOOLS.map((t) => t.name).join(", ")}`, true);
+export async function callHostedTool(user: HostedUser, name: string, args: Json, opts: { chatgpt?: boolean } = {}): Promise<object> {
+  const tools = toolsFor(opts);
+  const tool = tools.find((t) => t.name === name);
+  if (!tool) return text(`Unknown tool ${name}. Tools: ${tools.map((t) => t.name).join(", ")}`, true);
   if (tool.cost > 0) {
     const writer = writerAvailable();
     if (!writer.ok) return text(writer.reason ?? "The writer is off on this server right now; try again later.", true);

@@ -10,7 +10,7 @@ export const MCP_URL = "https://mynaposter.com/api/mcp";
 export function renderPricingPage(free = 100): string {
   const body = `
 <h2>myna in Claude, ChatGPT and any MCP client</h2>
-<p>Connect myna to your AI assistant and ask it to read your product's site, write posts shaped for each network, suggest where to post, and save the one you pick as a hand-off card: a private link you open on any device to copy the text, open the network and mark it done. Nothing is posted for you from the cloud: your social accounts never reach our servers. To post automatically, run <a href="/">myna</a> on your own computer.</p>
+<p>Connect myna to your AI assistant and ask it to read your product's site, write posts shaped for each network, suggest where to post, and save the one you pick as a hand-off card: a private link you open on any device to copy the text, open the network and mark it done. To have your assistant post for you, connect your own accounts on your <a href="/dashboard#connections">dashboard</a>: they are sealed under a key vault only your passphrase opens, and myna posts only while you keep it unlocked. Posting is free within a daily limit. Or run <a href="/">myna</a> on your own computer and keep every account there.</p>
 
 <h2>Plans</h2>
 <table class="plans">

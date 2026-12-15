@@ -119,6 +119,24 @@ export async function whoami(token: string, { mcp = false }: { mcp?: boolean } =
   return (users[0] as CloudUser | undefined) ?? null;
 }
 
+/**
+ * Whether an MCP access token was issued to a ChatGPT connector (its registered
+ * redirect is on chatgpt.com). OpenAI's app rules bar selling digital goods in a
+ * ChatGPT app, so the hosted MCP leaves the credit checkout out for those.
+ */
+export async function isChatGptToken(token: string): Promise<boolean> {
+  if (!token) return false;
+  const rows = await db()`
+    select 1 from api_tokens t
+    join oauth_sessions s on s.id = t.oauth_session_id
+    join oauth_clients c on c.client_id = s.client_id
+    where t.token_hash = ${hashToken(token)}
+      and exists (select 1 from unnest(c.redirect_uris) u where u like 'https://chatgpt.com/%' or u like 'https://chat.openai.com/%')
+    limit 1
+  `;
+  return rows.length > 0;
+}
+
 export async function logout(token: string): Promise<boolean> {
   const digest = hashToken(token);
   return db().begin(async (sql) => {

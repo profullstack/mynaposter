@@ -28,7 +28,7 @@ const SITE_CALLBACK = /^\/api\/(v1\/[a-z0-9-]+\/oauth\/callback|linkedin\/callba
  * metadata, OpenID discovery), including the path-suffixed forms. The API
  * owns the documents, so these go to it with the path unchanged.
  */
-const OAUTH_DISCOVERY = /^\/\.well-known\/(oauth-protected-resource|oauth-authorization-server|openid-configuration)(\/.*)?$/;
+const OAUTH_DISCOVERY = /^\/\.well-known\/(oauth-protected-resource|oauth-authorization-server|openid-configuration|openai-apps-challenge)(\/.*)?$/;
 
 export function apiPath(pathname: string): string | null {
   if (OAUTH_DISCOVERY.test(pathname)) return pathname;

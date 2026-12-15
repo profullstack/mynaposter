@@ -614,3 +614,46 @@ CREATE TABLE IF NOT EXISTS studio_charges (
   outcome TEXT NOT NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- Hosted connections (connections.ts): the social accounts a myna cloud
+-- account connects so the hosted MCP (ChatGPT, Claude) can post with them.
+-- Fleet rule (stack.md "User keys are sealed by the user"): every credential
+-- is sealed with @profullstack/sealed-secrets under a data key that only the
+-- user's passphrase or recovery key opens. The server keeps the data key in
+-- memory while the user has the vault unlocked (8h default, 7d max); a
+-- restart locks every vault. No server-held key opens these rows.
+CREATE TABLE IF NOT EXISTS hosted_vaults (
+  user_id UUID PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  seal JSONB NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS hosted_connections (
+  id TEXT PRIMARY KEY,
+  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  network TEXT NOT NULL,
+  handle TEXT NOT NULL,
+  display_name TEXT,
+  -- A sealed-secrets CipherBlob {ciphertext, iv, tag}, bound to user id and connection id.
+  creds JSONB NOT NULL,
+  meta JSONB NOT NULL DEFAULT '{}'::jsonb,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  last_used_at TIMESTAMPTZ,
+  UNIQUE (user_id, network, handle)
+);
+
+CREATE INDEX IF NOT EXISTS hosted_connections_user ON hosted_connections(user_id);
+
+CREATE TABLE IF NOT EXISTS hosted_posts (
+  id TEXT PRIMARY KEY,
+  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  connection_id TEXT REFERENCES hosted_connections(id) ON DELETE SET NULL,
+  network TEXT NOT NULL,
+  status TEXT NOT NULL,
+  url TEXT,
+  error TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS hosted_posts_user_time ON hosted_posts(user_id, created_at);
