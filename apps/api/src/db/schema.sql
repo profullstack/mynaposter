@@ -49,6 +49,11 @@ create table if not exists oauth_refresh_tokens (
 );
 
 create index if not exists oauth_refresh_session_idx on oauth_refresh_tokens(session_id);
+-- The token this one replaced, and when a never-used token was retired because
+-- its parent was presented again (the client lost the reply that carried it).
+alter table oauth_refresh_tokens add column if not exists parent_id uuid;
+alter table oauth_refresh_tokens add column if not exists superseded_at timestamptz;
+create index if not exists oauth_refresh_parent_idx on oauth_refresh_tokens(parent_id) where parent_id is not null;
 create index if not exists oauth_refresh_expiry_idx on oauth_refresh_tokens(expires_at) where used_at is not null;
 
 create table if not exists oauth_authorization_requests (

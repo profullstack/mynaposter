@@ -195,10 +195,15 @@ it("runs the whole PKCE flow: consent names the client, code + iss, form token, 
   expect(next.refresh_token).not.toBe(tokens.refresh_token);
   expect((await rpc("tools/list", next.access_token)).status).toBe(200);
 
-  // Reusing a rotated refresh token ends the whole grant.
+  // Reusing a rotated refresh token ends the whole grant, once the token that
+  // replaced it has been used (until then the client may simply have lost the
+  // reply; refresh-replay.integration.test.ts covers that).
+  const again = await call("/v1/oauth/token", form({ grant_type: "refresh_token", client_id: client.client_id, refresh_token: next.refresh_token }));
+  expect(again.status).toBe(200);
+  const latest = (await again.json()) as { access_token: string };
   const reused = await call("/v1/oauth/token", form({ grant_type: "refresh_token", client_id: client.client_id, refresh_token: tokens.refresh_token }));
   expect(reused.status).toBe(400);
-  expect((await rpc("tools/list", next.access_token)).status).toBe(401);
+  expect((await rpc("tools/list", latest.access_token)).status).toBe(401);
 });
 
 it("lets a loopback redirect use any port, and a denial goes back with iss", async () => {

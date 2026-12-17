@@ -12,6 +12,14 @@ export const CLI_CLIENT_ID = "myna-cli";
 export const ACCESS_TOKEN_SECONDS = 15 * 60;
 export const DEVICE_CODE_SECONDS = 15 * 60;
 export const DEVICE_POLL_SECONDS = 5;
+/**
+ * How long a spent refresh token may be presented again, provided the token
+ * that replaced it was never used. A client that rotates and then loses the
+ * reply (a timeout, a 502 during a deploy, a kill, a full disk that refuses the
+ * new cloud.json) still holds only the spent token; treating its retry as theft
+ * revoked the whole session and signed the daemon out within hours.
+ */
+export const REFRESH_REPLAY_SECONDS = 24 * 60 * 60;
 
 type TokenReply = { access_token: string; token_type: "Bearer"; expires_in: number; refresh_token: string; email?: string; scope?: string };
 type AuthRequest = {
@@ -341,24 +349,44 @@ oauthRoutes.post("/token", async (context) => {
     const refreshToken = form.get("refresh_token") ?? "";
     const rotated = await db().begin(async (sql) => {
       const rows = (await sql`
-        select r.id, r.session_id, r.expires_at, r.used_at, s.user_id, s.client_id, s.expires_at as session_expires_at, s.revoked_at, u.email
+        select r.id, r.session_id, r.expires_at, r.used_at, r.superseded_at, s.user_id, s.client_id, s.expires_at as session_expires_at, s.revoked_at, u.email
         from oauth_refresh_tokens r join oauth_sessions s on s.id = r.session_id join users u on u.id = s.user_id
         where r.token_hash = ${hashToken(refreshToken)} for update of r, s
-      `) as unknown as { id: string; session_id: string; expires_at: Date; used_at: Date | null; user_id: string; client_id: string; session_expires_at: Date; revoked_at: Date | null; email: string }[];
+      `) as unknown as { id: string; session_id: string; expires_at: Date; used_at: Date | null; superseded_at: Date | null; user_id: string; client_id: string; session_expires_at: Date; revoked_at: Date | null; email: string }[];
       const row = rows[0];
       if (!row) return null;
-      if (row.used_at) {
+      const revoke = async (reason: string) => {
+        // Revoked sessions are purged within minutes, so this line is the only
+        // record of why a client was signed out.
+        console.warn(`oauth: session ${row.session_id} (${row.client_id}) revoked: ${reason}`);
         await sql`update oauth_sessions set revoked_at = coalesce(revoked_at, now()) where id = ${row.session_id}`;
         return null;
-      }
+      };
       if (row.revoked_at || new Date(row.expires_at).getTime() <= Date.now() || new Date(row.session_expires_at).getTime() <= Date.now() || (asked && row.client_id !== asked)) {
-        await sql`update oauth_sessions set revoked_at = coalesce(revoked_at, now()) where id = ${row.session_id}`;
-        return null;
+        return revoke("refresh token or session expired, revoked, or presented by another client");
       }
-      const spent = await sql`update oauth_refresh_tokens set used_at = now() where id = ${row.id} and used_at is null returning id`;
-      if (!spent.length) {
-        await sql`update oauth_sessions set revoked_at = coalesce(revoked_at, now()) where id = ${row.session_id}`;
-        return null;
+      if (row.used_at) {
+        // A spent token again. If a token that replaced it was itself presented,
+        // two parties hold tokens of this session: revoke. If its replacement
+        // was never used, the client most likely never received it: retire that
+        // replacement and answer with a new one. A thief replaying a stolen
+        // spent token retires the owner's token the same way, and the owner's
+        // next refresh then presents a retired token, which revokes.
+        const children = (await sql`
+          select id, used_at, superseded_at from oauth_refresh_tokens where parent_id = ${row.id} for update
+        `) as unknown as { id: string; used_at: Date | null; superseded_at: Date | null }[];
+        const unused = children.filter((child) => !child.used_at);
+        const presented = children.some((child) => child.used_at && !child.superseded_at);
+        const recent = new Date(row.used_at).getTime() > Date.now() - REFRESH_REPLAY_SECONDS * 1000;
+        if (!unused.length || presented || !recent) {
+          return revoke(row.superseded_at ? "a retired refresh token was presented" : "a spent refresh token was presented after its replacement was used");
+        }
+        await sql`update oauth_refresh_tokens set used_at = now(), superseded_at = now() where parent_id = ${row.id} and used_at is null`;
+        await sql`update oauth_refresh_tokens set used_at = now() where id = ${row.id}`;
+        console.warn(`oauth: session ${row.session_id} (${row.client_id}) replayed a spent refresh token whose replacement was unused; reissued`);
+      } else {
+        const spent = await sql`update oauth_refresh_tokens set used_at = now() where id = ${row.id} and used_at is null returning id`;
+        if (!spent.length) return revoke("refresh token was spent concurrently");
       }
       await sql`update oauth_sessions set expires_at = now() + interval '30 days' where id = ${row.session_id}`;
       const accessToken = newToken();
@@ -368,8 +396,8 @@ oauthRoutes.post("/token", async (context) => {
         values (${row.user_id}, ${hashToken(accessToken)}, ${tokenName(row.client_id)}, now() + make_interval(secs => ${ACCESS_TOKEN_SECONDS}), ${row.session_id})
       `;
       await sql`
-        insert into oauth_refresh_tokens (id, session_id, token_hash, expires_at)
-        values (${randomUUID()}, ${row.session_id}, ${hashToken(nextRefreshToken)}, now() + interval '30 days')
+        insert into oauth_refresh_tokens (id, session_id, token_hash, expires_at, parent_id)
+        values (${randomUUID()}, ${row.session_id}, ${hashToken(nextRefreshToken)}, now() + interval '30 days', ${row.id})
       `;
       return { access_token: accessToken, token_type: "Bearer" as const, expires_in: ACCESS_TOKEN_SECONDS, refresh_token: nextRefreshToken, ...replyExtras(row.client_id, row.email) };
     });

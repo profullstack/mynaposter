@@ -45,6 +45,38 @@ export class CloudSessionExpiredError extends Error {
   }
 }
 
+/** A refused token request, with the OAuth error code the server named, if any. */
+export class CloudTokenError extends Error {
+  readonly status: number;
+  readonly code?: string;
+  constructor(message: string, status: number, code?: string) {
+    super(message);
+    this.name = "CloudTokenError";
+    this.status = status;
+    this.code = code;
+  }
+}
+
+/**
+ * An access token the server issued that could not be written to cloud.json
+ * (a full disk, a read-only home). It is used from memory until it runs out,
+ * so the process keeps working. The refresh token that came with it is not
+ * kept: the next refresh presents the one still on disk, which the server
+ * accepts again while its replacement is unused, and which stays right when
+ * another myna process refreshes in the meantime.
+ */
+let unsaved: { server: string; basedOn: string; token: string; expiresAt: string } | null = null;
+
+/** The session on disk, carrying a newer access token this process could not save. */
+function withUnsaved(current: CloudSession): CloudSession {
+  if (!unsaved) return current;
+  if (current.server !== unsaved.server || current.refreshToken !== unsaved.basedOn || current.status === "expired") {
+    unsaved = null;
+    return current;
+  }
+  return { ...current, token: unsaved.token, expiresAt: unsaved.expiresAt };
+}
+
 export function session(): CloudSession | null {
   return readJson<CloudSession | null>(FILE, null);
 }
@@ -82,17 +114,18 @@ const base = (server?: string): string => (server ?? process.env.MYNA_SERVER ?? 
 const b64url = (value: Buffer): string => value.toString("base64url");
 const challengeFor = (verifier: string): string => createHash("sha256").update(verifier, "ascii").digest("base64url");
 
-function installTokenSet(server: string, reply: { access_token: string; refresh_token: string; expires_in: number; email: string }): CloudSession {
+function installTokenSet(server: string, reply: { access_token: string; refresh_token: string; expires_in: number; email: string }, since = new Date().toISOString()): CloudSession {
   const saved: CloudSession = {
     server,
     email: reply.email,
     token: reply.access_token,
     refreshToken: reply.refresh_token,
     expiresAt: new Date(Date.now() + reply.expires_in * 1000).toISOString(),
-    since: new Date().toISOString(),
+    since,
     status: "active",
   };
   saveSession(saved);
+  unsaved = null;
   return saved;
 }
 
@@ -106,8 +139,9 @@ async function tokenRequest(server: string, fields: Record<string, string>): Pro
   const data = await response.json().catch(() => ({})) as Record<string, unknown>;
   if (!response.ok || typeof data.access_token !== "string" || typeof data.refresh_token !== "string" ||
       typeof data.expires_in !== "number" || typeof data.email !== "string") {
-    const detail = typeof data.error_description === "string" ? data.error_description : typeof data.error === "string" ? data.error : `HTTP ${response.status}`;
-    throw new Error(`myna cloud sign-in failed: ${detail}`);
+    const code = typeof data.error === "string" ? data.error : undefined;
+    const detail = typeof data.error_description === "string" ? data.error_description : code ?? `HTTP ${response.status}`;
+    throw new CloudTokenError(`myna cloud sign-in failed: ${detail}`, response.status, code);
   }
   return data as { access_token: string; refresh_token: string; expires_in: number; email: string };
 }
@@ -303,6 +337,21 @@ function markExpired(current: CloudSession): CloudSession {
   return expired;
 }
 
+/**
+ * Whether the server says, twice, that a token without a refresh token is dead.
+ * One 401 is not enough to delete a sign-in nobody can restore without a
+ * person: the second look is a moment later, at the account route.
+ */
+async function rejectedAgain(current: CloudSession): Promise<boolean> {
+  await delay(Number(process.env.MYNA_CLOUD_CONFIRM_MS ?? 1_000));
+  try {
+    const response = await fetch(`${current.server}/v1/cloud/me`, { headers: auth(current), signal: AbortSignal.timeout(API_TIMEOUT_MS) });
+    return response.status === 401;
+  } catch {
+    return false;
+  }
+}
+
 async function withRefreshLock<T>(run: () => Promise<T>): Promise<T> {
   const lockPath = `${configPath(FILE)}.refresh-lock`;
   let fd: number | undefined;
@@ -344,6 +393,7 @@ export async function refreshSession(options: { force?: boolean } = {}): Promise
       if (!options.force && current.checkedAt && Date.parse(current.checkedAt) > Date.now() - 60_000) return { state: "active" as const, email: current.email };
       const response = await fetch(`${current.server}/v1/cloud/me`, { headers: auth(current), signal: AbortSignal.timeout(API_TIMEOUT_MS) });
       if (response.status === 401) {
+        if (!(await rejectedAgain(current))) throw new Error("Could not check myna cloud sign-in: the server refused it once, then did not confirm.");
         const marked = markExpired(current);
         return { state: "expired" as const, email: marked.email, expiredAt: marked.expiredAt };
       }
@@ -352,24 +402,40 @@ export async function refreshSession(options: { force?: boolean } = {}): Promise
       return { state: "active" as const, email: current.email };
     });
   }
-  if (!options.force && initial.expiresAt && Date.parse(initial.expiresAt) > Date.now() + 60_000) return { state: "active", email: initial.email };
+  const fresh = (value: CloudSession): boolean => Boolean(value.expiresAt && Date.parse(value.expiresAt) > Date.now() + 60_000);
+  if (!options.force && fresh(withUnsaved(initial))) return { state: "active", email: initial.email };
 
   return withRefreshLock(async () => {
     const current = session();
     if (!current) return { state: "signed-out" as const };
     if (current.status === "expired" || !current.token) return { state: "expired" as const, email: current.email, expiredAt: current.expiredAt };
     if (!current.refreshToken) return { state: "active" as const, email: current.email };
-    if (!options.force && current.expiresAt && Date.parse(current.expiresAt) > Date.now() + 60_000) return { state: "active" as const, email: current.email };
+    if (!options.force && fresh(withUnsaved(current))) return { state: "active" as const, email: current.email };
+    let reply: Awaited<ReturnType<typeof tokenRequest>>;
     try {
-      const reply = await tokenRequest(current.server, { grant_type: "refresh_token", client_id: CLIENT_ID, refresh_token: current.refreshToken });
-      const updated = installTokenSet(current.server, reply);
-      saveSession({ ...updated, since: current.since });
-      return { state: "active" as const, email: updated.email };
+      reply = await tokenRequest(current.server, { grant_type: "refresh_token", client_id: CLIENT_ID, refresh_token: current.refreshToken });
     } catch (error) {
-      if (!(error as Error).message.includes("invalid_grant")) throw error;
+      // Only the server's own "this grant is dead" ends the session. A timeout,
+      // a 5xx, a proxy's error page or a reply that does not parse is a failed
+      // attempt: the tokens stay on disk and the next turn tries again.
+      if (!(error instanceof CloudTokenError) || error.code !== "invalid_grant" || error.status >= 500) throw error;
       const marked = markExpired(current);
       return { state: "expired" as const, email: marked.email, expiredAt: marked.expiredAt };
     }
+    try {
+      installTokenSet(current.server, reply, current.since);
+    } catch {
+      // The server has rotated and this disk would not take the result. Losing
+      // the reply here used to end the session at the next refresh, which
+      // presented a token the server had already spent.
+      unsaved = {
+        server: current.server,
+        basedOn: current.refreshToken,
+        token: reply.access_token,
+        expiresAt: new Date(Date.now() + reply.expires_in * 1000).toISOString(),
+      };
+    }
+    return { state: "active" as const, email: reply.email };
   });
 }
 
@@ -385,7 +451,7 @@ export async function cloudFetch(input: string, init: RequestInit = {}): Promise
   if (active.refreshToken) {
     const health = await refreshSession();
     if (health.state === "expired") throw new CloudSessionExpiredError();
-    active = requireSession();
+    active = withUnsaved(requireSession());
   }
   const send = (token: string) => {
     if (init.headers instanceof Headers || Array.isArray(init.headers)) {
@@ -399,18 +465,17 @@ export async function cloudFetch(input: string, init: RequestInit = {}): Promise
   let response = await send(active.token);
   if (response.status !== 401) return response;
   if (!active.refreshToken) {
+    if (!(await rejectedAgain(active))) return response;
     markExpired(active);
     throw new CloudSessionExpiredError();
   }
   const refreshed = await refreshSession({ force: true });
   if (refreshed.state === "expired") throw new CloudSessionExpiredError();
-  active = requireSession();
-  response = await send(active.token);
-  if (response.status === 401) {
-    markExpired(active);
-    throw new CloudSessionExpiredError();
-  }
-  return response;
+  active = withUnsaved(requireSession());
+  // A 401 for a token the server issued a moment ago does not mean the session
+  // is gone: the refresh just succeeded. The caller sees the 401 and the tokens
+  // stay, so the next turn can try again.
+  return send(active.token);
 }
 
 export async function logout(): Promise<void> {
