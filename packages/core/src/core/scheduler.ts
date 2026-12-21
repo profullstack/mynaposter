@@ -121,7 +121,13 @@ export async function runDuePosts(now = new Date()): Promise<RunResult[]> {
       }
     }
 
-    const others = listQueue().filter((entry) => entry.id !== post.id);
+    // A due post is measured against what went out and what was booked ahead
+    // of it, never against the posts booked after it: those were paced behind
+    // this one and wait their own turn. Counting them put every due post of a
+    // full queue (a booking each gap) inside the next booking's gap, so it
+    // moved to the back of the line and nothing was sent.
+    const dueAt = new Date(post.scheduledFor).getTime();
+    const others = listQueue().filter((entry) => entry.id !== post.id && !(new Date(entry.scheduledFor).getTime() > dueAt));
     const typeCap = post.type ? typeCapFor(post.type) : undefined;
     const plan = planTargets({
       accounts: targeted,
