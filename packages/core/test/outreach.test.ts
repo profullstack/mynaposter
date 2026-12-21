@@ -129,6 +129,13 @@ test("a text goes to Telnyx with the numbers normalised, and its refusal is quot
   await expect(sendSms({ apiKey: "k", from: "+14084269127" }, "+14085550100", "x", { fetch: fetcher })).rejects.toThrow(/Telnyx answered 422: Invalid from: not on a messaging profile/);
 });
 
+test("sendSms refuses a text that mentions crypto before calling Telnyx", async () => {
+  let called = 0;
+  const fetcher = (async () => { called += 1; return new Response("{}"); }) as unknown as typeof fetch;
+  await expect(sendSms({ apiKey: "k", from: "+14084269127" }, "+14085550100", "CoinPay now takes USDC", { fetch: fetcher })).rejects.toThrow(/crypto/);
+  expect(called).toBe(0);
+});
+
 test("contacts: upsert merges, lists select, opt-out wins, remove clears everywhere", () => {
   const ada = upsertContact({ name: "Ada", email: "Ada@Example.com", phone: null, handles: [], openprofile: null, source: "manual", tags: ["Math"] });
   expect(ada.id).toBe("ada@example.com");

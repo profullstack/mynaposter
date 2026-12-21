@@ -29,7 +29,25 @@ export function e164(value: string): string {
   return `+${digits}`;
 }
 
+/**
+ * Texts about crypto never go out over Telnyx. Telnyx compliance (2026-12-21)
+ * flagged a text that named a crypto product and threatened to block the
+ * account; carriers treat crypto as restricted content on toll-free and 10DLC.
+ * The check is on the words and errs toward blocking.
+ */
+const CRYPTO_WORDS =
+  /\b(crypto(s|currency|currencies|coins?)?|coin\s?pay\w*|[a-z]*coins?|btc|ethereum|eth|usd[ct]|tether|solana|doge|monero|xmr|xrp|matic|satoshis?|block\s?chains?|on[- ]?chain|web3|defi|nfts?|wallets?|seed\s+phrases?|airdrops?|staking|hodl\w*|relayers?|coinbase|binance|metamask|x402|b1dz)\b/i;
+
+/** The crypto term a text mentions, or null when it mentions none. */
+export function cryptoMention(text: string | null | undefined): string | null {
+  if (!text) return null;
+  const match = CRYPTO_WORDS.exec(text.replace(/[\u200b-\u200d\u2060\ufeff\u00ad]/g, ""));
+  return match ? match[0].toLowerCase() : null;
+}
+
 export async function sendSms(config: SmsConfig, to: string, text: string, options: { fetch?: typeof fetch; timeoutMs?: number } = {}): Promise<SmsResult> {
+  const term = cryptoMention(text);
+  if (term) throw new Error(`Not sent: texts that mention crypto ("${term}") are not allowed over Telnyx.`);
   const fetcher = options.fetch ?? fetch;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), options.timeoutMs ?? 20_000);
