@@ -307,6 +307,19 @@ if (testRedisUrl) {
       return { sender, get calls() { return calls; } };
     }
 
+    it("a connection error on a running worker does not throw out of the process", async () => {
+      // BullMQ re-emits Redis failures (restart, DNS EAI_AGAIN) as "error" events; with no
+      // listener EventEmitter throws, which crash-looped every app sharing the queue.
+      const fake = fakeSender();
+      const running = await startEmailWorker(fake.sender, { redisUrl: testRedisUrl!, postalAddress: POSTAL });
+      try {
+        expect(running.worker.listenerCount("error")).toBeGreaterThan(0);
+        expect(() => running.worker.emit("error", new Error("getaddrinfo EAI_AGAIN email-queue-redis"))).not.toThrow();
+      } finally {
+        await running.close();
+      }
+    });
+
     it("delivers once and returns the durable receipt for a repeated issue recipient", async () => {
       const fake = fakeSender();
       const message: QueuedMessage = {

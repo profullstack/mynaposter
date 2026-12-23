@@ -607,8 +607,8 @@ export async function queuedDelivery(
   const producerRedis = connect();
   const workerRedis = connect();
   const eventsRedis = connect();
-  const queue = new Queue<EmailJobData, DeliveryResult>(name, { connection: producerRedis });
-  const events = new QueueEvents(name, { connection: eventsRedis });
+  const queue = quiet(new Queue<EmailJobData, DeliveryResult>(name, { connection: producerRedis }));
+  const events = quiet(new QueueEvents(name, { connection: eventsRedis }));
   const ctx: DeliveryContext = { sender, options, identity, providerId, limits, redis: producerRedis, queue };
   let worker: Worker<EmailJobData, DeliveryResult> | undefined;
   try {
@@ -660,11 +660,11 @@ export async function queuedDelivery(
         }
       }
     }
-    worker = new Worker<EmailJobData, DeliveryResult>(
+    worker = quiet(new Worker<EmailJobData, DeliveryResult>(
       name,
       (activeJob) => processDeliveryJob(ctx, activeJob),
       { connection: workerRedis, concurrency: 1, limiter: { max: 1, duration: limits.minGapMs } },
-    );
+    ));
     const state = await job.getState();
     if (state === "completed") return job.returnvalue as DeliveryResult;
     if (state === "failed") return { ok: false, state: "FAILED", retryable: false, error: redactError(job.failedReason || "Queue job failed; inspect before retrying.") };
@@ -701,6 +701,17 @@ export interface QueueEmailOptions extends EmailQueueOptions {
   delayMs?: number;
 }
 
+/**
+ * BullMQ Queue, QueueEvents and Worker re-emit connection failures as "error" events.
+ * An EventEmitter "error" with no listener throws, which kills the host process
+ * (a Redis restart or DNS blip took every caller down). Failures still surface as
+ * rejected calls; the event itself is only noise.
+ */
+function quiet<T extends { on(event: "error", listener: (error: Error) => void): unknown }>(emitter: T): T {
+  emitter.on("error", () => undefined);
+  return emitter;
+}
+
 function connectRedis(options: EmailQueueOptions): Redis {
   const redis = new Redis(options.redisUrl, {
     maxRetriesPerRequest: null,
@@ -714,9 +725,9 @@ function connectRedis(options: EmailQueueOptions): Redis {
 
 function getQueue(sender: DeliveryTransport, options: EmailQueueOptions) {
   const identity = queueIdentity(sender, options.smtpHost);
-  const queue = new Queue<EmailJobData, DeliveryResult>(
+  const queue = quiet(new Queue<EmailJobData, DeliveryResult>(
     queueName(identity), { connection: connectRedis(options) },
-  );
+  ));
   return { identity, queue };
 }
 
@@ -823,7 +834,7 @@ export async function startEmailWorker(sender: DeliveryTransport, options: Email
   const name = queueName(identity);
   const connection = connectRedis(options);
   const commands = connectRedis(options);
-  const queue = new Queue<EmailJobData, DeliveryResult>(name, { connection: connectRedis(options) });
+  const queue = quiet(new Queue<EmailJobData, DeliveryResult>(name, { connection: connectRedis(options) }));
   const closeAll = async () => {
     await queue.close().catch(() => undefined);
     await Promise.all([connection.quit().catch(() => connection.disconnect()), commands.quit().catch(() => commands.disconnect())]);
@@ -836,11 +847,11 @@ export async function startEmailWorker(sender: DeliveryTransport, options: Email
     throw error;
   }
   const ctx: DeliveryContext = { sender, options, identity, providerId, limits, redis: commands, queue };
-  const worker = new Worker<EmailJobData, DeliveryResult>(
+  const worker = quiet(new Worker<EmailJobData, DeliveryResult>(
     name,
     (job) => processDeliveryJob(ctx, job),
     { connection, concurrency: 1, limiter: { max: 1, duration: limits.minGapMs } },
-  );
+  ));
   worker.on("completed", (_job, result) => {
     if (result && (result.code === "SENDER_PAUSED" || providerCircuitDecision(result, sender, options.smtpHost))) void queue.pause().catch(() => undefined);
   });
