@@ -1,20 +1,19 @@
 /**
- * The writer's understudy.
+ * The writer's understudy is c0mpute, and only c0mpute.
  *
- * The house Anthropic key is shared across the fleet and carries a spend cap,
- * so it returns "You have reached your specified API usage limits" for days at
- * a time, and a rotated key returns 401. Neither should stop myna writing when
- * a working OpenAI key is sitting next to it.
+ * Somebody's own Anthropic key can be capped or dead. That should not stop myna
+ * writing, and it must not quietly move their draft to another paid vendor.
  *
- * What has to hold: an unavailable provider falls back, a refusal does not,
- * and the writer counts as available whenever either key would work.
+ * What has to hold: an unavailable provider falls back to c0mpute, a refusal
+ * does not, and c0mpute itself never falls back to a paid provider.
  */
 import { test, expect, beforeEach, afterEach } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { worthFallingBackFrom, hasOpenAI, writerAvailable, providerComplete, FALLBACK_MODEL } from "../src/ai/writer.ts";
+import { worthFallingBackFrom, hasOpenAI, writerAvailable, providerComplete } from "../src/ai/writer.ts";
+import { completeC0mpute, resetRouter } from "../src/ai/c0mpute.ts";
 import { loadSettings, saveSettings, DEFAULT_SETTINGS } from "../src/store/settings.ts";
 
 let dir = "";
@@ -42,7 +41,7 @@ afterEach(() => {
 });
 
 test("a capped or dead key is worth falling back from", () => {
-  // The exact message the shared house key returns while capped.
+  // The exact message the Anthropic API returns while capped.
   expect(
     worthFallingBackFrom(new Error("You have reached your specified API usage limits. You will regain access on 2026-10-01 at 00:00 UTC.")),
   ).toBe(true);
@@ -113,32 +112,44 @@ test("ollama never needs a key, and is never quietly sent elsewhere", () => {
   expect(writerAvailable().ok).toBe(true);
 });
 
-test("the understudy uses its own model, since the configured one is a Claude name", () => {
-  expect(FALLBACK_MODEL).not.toContain("claude");
-});
-
-test("with Anthropic capped and OpenAI out of credits, Gemini writes; a refusal still stops the chain", async () => {
-  const settings = loadSettings();
-  settings.ai.provider = "anthropic";
-  saveSettings(settings);
+/** Answer Anthropic with a spend cap and c0mpute with an outage; note who was asked. */
+async function hostsAsked(run: () => Promise<unknown>): Promise<{ hosts: string[]; error: Error | null }> {
+  const real = globalThis.fetch;
+  const hosts: string[] = [];
+  let error: Error | null = null;
   process.env.ANTHROPIC_API_KEY = "sk-ant-test";
   process.env.OPENAI_API_KEY = "sk-test";
   process.env.GEMINI_API_KEY = "AQ.test";
-  expect(writerAvailable().ok).toBe(true);
-  const real = globalThis.fetch;
-  const hosts: string[] = [];
+  resetRouter();
   globalThis.fetch = (async (input: string | URL | Request) => {
     const url = new URL(String(input instanceof Request ? input.url : input));
     hosts.push(url.host);
     if (url.host === "api.anthropic.com") return new Response(JSON.stringify({ type: "error", error: { type: "invalid_request_error", message: "You have reached your specified API usage limits." } }), { status: 400 });
-    if (url.host === "api.openai.com") return new Response(JSON.stringify({ error: { message: "You have no credits remaining." } }), { status: 429 });
-    return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: "from gemini" }] } }] }), { status: 200, headers: { "content-type": "application/json" } });
+    return new Response(JSON.stringify({ error: "no node" }), { status: 402 });
   }) as typeof fetch;
   try {
-    expect(await providerComplete("system", "prompt", 50)).toBe("from gemini");
-    expect(hosts).toEqual(["api.anthropic.com", "api.openai.com", "generativelanguage.googleapis.com"]);
+    await run();
+  } catch (caught) {
+    error = caught as Error;
   } finally {
     globalThis.fetch = real;
     delete process.env.GEMINI_API_KEY;
+    resetRouter();
   }
+  return { hosts: [...new Set(hosts)], error };
+}
+
+test("a capped Anthropic key hands over to c0mpute, never to another paid provider", async () => {
+  const settings = loadSettings();
+  settings.ai.provider = "anthropic";
+  saveSettings(settings);
+  const { hosts, error } = await hostsAsked(() => providerComplete("system", "prompt", 50));
+  expect(hosts).toEqual(["api.anthropic.com", "infernetprotocol.com"]);
+  expect(error).not.toBeNull();
+});
+
+test("c0mpute never falls back to a paid provider, even with paid keys set", async () => {
+  const { hosts, error } = await hostsAsked(() => completeC0mpute({ system: "system", prompt: "prompt" }));
+  expect(hosts).toEqual(["infernetprotocol.com"]);
+  expect(error).not.toBeNull();
 });

@@ -386,7 +386,6 @@ export {
   writerAvailable,
   worthFallingBackFrom,
   hasOpenAI,
-  FALLBACK_MODEL,
   type Draft,
   type InfographicCopy,
   type ListingCopy,
