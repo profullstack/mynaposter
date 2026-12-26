@@ -592,7 +592,7 @@ async function renderSettings() {
   form.innerHTML = "";
 
   const fields = [
-    { key: "ai.provider", label: "Writer provider", options: ["anthropic", "openai", "ollama"] },
+    { key: "ai.provider", label: "Writer provider", options: ["c0mpute", "anthropic", "openai", "ollama"] },
     { key: "ai.model", label: "Model" },
     { key: "ai.voice", label: "Voice" },
     { key: "ai.maxHashtags", label: "Hashtags per post", type: "number" },

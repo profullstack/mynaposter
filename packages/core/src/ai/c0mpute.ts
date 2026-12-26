@@ -18,13 +18,14 @@ const DEFAULT_TIMEOUT_MS = 240_000;
 let router: AiRouter | undefined;
 
 /**
- * The shared router, built once so its circuit breaker and its alternating
- * fallback order see every call this process makes.
+ * The shared router, built once so its circuit breaker sees every call this
+ * process makes. It never calls a paid provider: when one c0mpute model fails
+ * the next is tried, then the caller gets the error.
  */
 export function aiRouter(): AiRouter {
   router ??= createAiProviders({
     c0mpute: { timeoutMs: DEFAULT_TIMEOUT_MS },
-    anthropic: { model: process.env.AI_ANTHROPIC_MODEL || "claude-opus-5" },
+    paidFallback: false,
   });
   return router;
 }
@@ -35,8 +36,7 @@ export function resetRouter(): void {
 }
 
 /**
- * One completion from c0mpute, falling back to a paid provider only when a
- * paid key is set.
+ * One completion from c0mpute, and only from c0mpute.
  *
  * `model` is the setting's model name, which names a Claude model, so it is
  * deliberately not forwarded: c0mpute picks from its own house models.

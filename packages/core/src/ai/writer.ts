@@ -11,7 +11,7 @@ import { fetchPage, type PageSummary } from "./extract.ts";
 import { writerContext } from "../core/brand.ts";
 import { complete as completeAnthropic, hasCredentials as hasAnthropic } from "./anthropic.ts";
 import { completeC0mpute } from "./c0mpute.ts";
-import { completeGemini, completeOpenAI, completeOllama } from "./openai.ts";
+import { completeOpenAI, completeOllama } from "./openai.ts";
 
 export interface Draft {
   /** Network id, or "" for a single draft meant for everywhere. */
@@ -43,15 +43,11 @@ Rules, all of them load-bearing:
 - Hashtags only where the network uses them, lowercase, specific, at most the number requested. No #innovation, #tech, #future.
 - Return only the JSON described. No preamble, no code fences.`;
 
-/** Whether OpenAI can be used as the understudy. */
+/** Whether the person running myna set their own OpenAI key. */
 export const hasOpenAI = (): boolean => Boolean(process.env.OPENAI_API_KEY);
-export const hasGemini = (): boolean => Boolean(process.env.GEMINI_API_KEY);
-
-/** The model to fall back to, since the configured one names a Claude model. */
-export const FALLBACK_MODEL = "gpt-4o";
 
 /**
- * Whether a failed completion is worth retrying somewhere else.
+ * Whether a failed completion is worth retrying on c0mpute.
  *
  * A spend cap, a dead key, a rate limit or a server error are all the
  * provider being unavailable rather than the request being wrong, and the
@@ -83,19 +79,13 @@ export function worthFallingBackFrom(error: Error): boolean {
 /**
  * One completion from the configured provider.
  *
- * c0mpute is the default and goes first: it is our own peer network, so a
- * draft costs a fraction of a cent against what our nodes earned rather than
- * a frontier bill, and it needs no key. @profullstack/ai-providers handles the
- * rest — OpenAI and Anthropic are tried only when a paid key is set, in
- * alternating order so neither bill takes all the overflow, and a provider
- * that answers "no credit" is parked instead of retried.
+ * c0mpute is the default: it is our own peer network, so a draft costs a
+ * fraction of a cent against what our nodes earned, and it needs no key. It
+ * never falls back to a paid provider.
  *
- * That fallback is currently theoretical: as of 2026-11-05 the shared OpenAI
- * key is invalid and the Anthropic one is out of credit, which is precisely
- * why the default moved. Treat c0mpute as the provider, not the cheap option.
- *
- * `anthropic` and `openai` stay selectable and still go straight to that
- * vendor, for when there is credit and the extra quality is worth it. Ollama
+ * `anthropic` and `openai` are for people running myna with their own key and
+ * go straight to that vendor. When somebody's Anthropic key is missing, spent
+ * or dead, c0mpute writes the draft instead. Ollama
  * is a deliberate choice to keep the text on this machine, and quietly
  * shipping it to a third party because the local model was busy would be a
  * betrayal of the reason somebody picked it — so it never falls back.
@@ -111,28 +101,8 @@ export async function providerComplete(system: string, prompt: string, maxTokens
     if (!hasAnthropic()) throw new Error("ANTHROPIC_API_KEY is not set.");
     return await completeAnthropic({ system, prompt, model: ai.model, maxTokens });
   } catch (error) {
-    let reason = error as Error;
-    const missing = /is not set/.test(reason.message);
-    if (!missing && !worthFallingBackFrom(reason)) throw reason;
-    if (hasOpenAI()) {
-      try {
-        // The configured model names a Claude model, which OpenAI has never heard
-        // of, so the understudy uses its own.
-        return await completeOpenAI({ system, prompt, model: FALLBACK_MODEL, maxTokens });
-      } catch (openaiError) {
-        reason = openaiError as Error;
-        if (!worthFallingBackFrom(reason)) throw reason;
-      }
-    }
-    if (hasGemini()) {
-      try {
-        return await completeGemini({ system, prompt, maxTokens });
-      } catch (geminiError) {
-        reason = geminiError as Error;
-        if (!worthFallingBackFrom(reason)) throw reason;
-      }
-    }
-    // Every paid key is spent or dead. c0mpute still answers.
+    const reason = error as Error;
+    if (!/is not set/.test(reason.message) && !worthFallingBackFrom(reason)) throw reason;
     return completeC0mpute({ system, prompt, maxTokens });
   }
 }
