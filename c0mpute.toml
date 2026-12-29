@@ -1,0 +1,15 @@
+# CI on c0mpute: `c0mpute ci run` here, or on every push to c0mpute git (docs/ci.md).
+# GitHub Actions is not available to this org (billing lock, 2026-12), so this is the
+# check for the email queue: the same steps publish-email-queue.yml ran.
+[ci]
+image = "oven/bun:1"
+
+[ci.jobs.email-queue]
+run = [
+  "apt-get update -qq && apt-get install -y -qq redis-server > /dev/null",
+  "redis-server --daemonize yes --save '' --appendonly no",
+  "bun install --frozen-lockfile",
+  "bun x tsc --noEmit -p tsconfig.json",
+  "cd packages/email-queue && EMAIL_QUEUE_TEST_REDIS_URL=redis://127.0.0.1:6379 bun test test",
+  "cd packages/email-queue && bun run build",
+]
