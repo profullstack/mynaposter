@@ -15,6 +15,7 @@ import { randomBytes } from "node:crypto";
 import { Hono } from "hono";
 import { registerNetwork, type Network } from "@profullstack/myna-core";
 import { NO_CAPS } from "../../../packages/core/src/net/types.ts";
+import { unregisterNetwork } from "../../../packages/core/src/net/registry.ts";
 import { migrate, closeDatabase, hasDatabase, db } from "../src/db/index.ts";
 
 const enabled = hasDatabase();
@@ -75,7 +76,6 @@ const fake: Network = {
     return { likes: 3, reposts: 1, replies: 2 };
   },
 };
-registerNetwork(fake);
 
 const unique = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 
@@ -101,10 +101,16 @@ const call = (cookie: string, path: string, method = "GET", body?: unknown) =>
     body: body ? JSON.stringify(body) : undefined,
   });
 
+// Registered for this file's tests only, and taken back out afterwards. It used
+// to be registered when the module loaded, skipped or not, and the registry is
+// module state shared by every test file in the run: this fixture (no auth
+// fields, on purpose) then failed core's "every network" checks on bun 1.4.
 beforeAll(async () => {
+  registerNetwork(fake);
   if (enabled) await migrate();
 });
 afterAll(async () => {
+  unregisterNetwork(fake.id);
   globalThis.fetch = realFetch;
   if (enabled) await closeDatabase();
 });

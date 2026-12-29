@@ -7,6 +7,7 @@ import { describe, expect, test } from "bun:test";
 import { randomBytes } from "node:crypto";
 import { registerNetwork, type Network } from "@profullstack/myna-core";
 import { NO_CAPS } from "../../../packages/core/src/net/types.ts";
+import { unregisterNetwork } from "../../../packages/core/src/net/registry.ts";
 import { effectivePlan, nextUntil, monthStart, statusOnSchedule, can, PLANS, planChargeKey } from "../src/studio/plans.ts";
 import { seal, unseal, sign, verify, studioKey, pkce } from "../src/studio/crypto.ts";
 import { requestOrigin, allowedOrigins, sessionCookie } from "../src/studio/routes.ts";
@@ -208,11 +209,18 @@ describe("sender", () => {
       },
     };
     registerNetwork(fakeNet);
-    const account = { id: "studiofake:me", network: "studiofake", handle: "me", addedAt: "", creds: {}, meta: {} };
-    const out = await sendTo(account, { text: "This is a sentence that is longer than forty characters for sure.", title: null });
-    expect(out.ok).toBe(true);
-    expect(calls.length).toBeGreaterThan(1);
-    expect(calls[1]!.replyTo).toBe("id1");
-    if (out.ok) expect(out.first.url).toBe("https://fake.example/1");
+    try {
+      const account = { id: "studiofake:me", network: "studiofake", handle: "me", addedAt: "", creds: {}, meta: {} };
+      const out = await sendTo(account, { text: "This is a sentence that is longer than forty characters for sure.", title: null });
+      expect(out.ok).toBe(true);
+      expect(calls.length).toBeGreaterThan(1);
+      expect(calls[1]!.replyTo).toBe("id1");
+      if (out.ok) expect(out.first.url).toBe("https://fake.example/1");
+    } finally {
+      // The registry is module state shared by every test file in the run. Left
+      // in, this fixture (no auth fields, on purpose) fails core's
+      // "every network can be logged into" checks on bun 1.4.
+      unregisterNetwork("studiofake");
+    }
   });
 });
