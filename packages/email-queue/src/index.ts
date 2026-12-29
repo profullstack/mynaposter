@@ -164,6 +164,36 @@ interface EmailJobData {
   quotaKeys?: string[];
 }
 const hash = (s: string): string => createHash("sha256").update(s).digest("hex");
+
+/** The only audit states `retryEmail` may replay. A job in any other final state never needs its body again. */
+const REPLAYABLE_STATES: readonly DeliveryState[] = ["UNKNOWN", "FAILED", "REJECTED"];
+
+/**
+ * True when the provider accepted the message. From then on the job is only a
+ * receipt: nothing reads its body, and replay refuses it. Receipts written
+ * before 0.2.0 carry no `state`, only `ok`.
+ */
+function providerAccepted(result: Pick<DeliveryResult, "ok" | "state"> | null | undefined): boolean {
+  return result?.ok === true && (result.state === undefined || result.state === "PROVIDER_ACCEPTED");
+}
+
+/**
+ * A job whose worker died mid-send may already have reached the provider. BullMQ's
+ * default (maxStalledCount 1) puts it back in the queue and it is sent a second
+ * time. With 0 it is failed instead, and reported as UNKNOWN: a person checks the
+ * provider before any replay, the same rule as for an ambiguous disconnect.
+ */
+const NEVER_RERUN_STALLED = { maxStalledCount: 0 } as const;
+const STALLED_ERROR = "Delivery uncertain: the worker stopped mid-send; check provider before manual retry.";
+const stalledOut = (failedReason: string | undefined | null): boolean => /\bstalled\b/i.test(failedReason ?? "");
+
+const hasBody = (data: EmailJobData): boolean => data.message !== undefined || data.encryptedMessage !== undefined;
+
+/** The job without its message: what a delivered receipt keeps in Redis. */
+function receiptOnly(data: EmailJobData): EmailJobData {
+  const { message: _message, encryptedMessage: _encryptedMessage, ...receipt } = data;
+  return receipt;
+}
 export function addressOf(from: string): string {
   return normalizeRecipient(from);
 }
@@ -510,6 +540,10 @@ async function processDeliveryJob(ctx: DeliveryContext, job: Job<EmailJobData, D
       await tripCircuit(ctx, { scope: "sender", reason: "PostgreSQL audit update failed after provider response; queue paused for reconciliation." });
       return { ...result, error: [result.error, `PostgreSQL audit update failed: ${redactError(auditError)}`].filter(Boolean).join("; ") };
     }
+    // The receipt stays for 30 days; the ~40 KB body does not have to. At a few thousand
+    // sends a day the bodies alone filled a 1 GiB Redis in a week. Best effort: a body
+    // that survives here is removed later by compactDeliveredReceipts().
+    if (providerAccepted(result) && hasBody(job.data)) await job.updateData(receiptOnly(job.data)).catch(() => undefined);
     return result;
   };
 
@@ -663,11 +697,14 @@ export async function queuedDelivery(
     worker = quiet(new Worker<EmailJobData, DeliveryResult>(
       name,
       (activeJob) => processDeliveryJob(ctx, activeJob),
-      { connection: workerRedis, concurrency: 1, limiter: { max: 1, duration: limits.minGapMs } },
+      { connection: workerRedis, concurrency: 1, limiter: { max: 1, duration: limits.minGapMs }, ...NEVER_RERUN_STALLED },
     ));
     const state = await job.getState();
     if (state === "completed") return job.returnvalue as DeliveryResult;
-    if (state === "failed") return { ok: false, state: "FAILED", retryable: false, error: redactError(job.failedReason || "Queue job failed; inspect before retrying.") };
+    if (state === "failed") {
+      if (stalledOut(job.failedReason)) return { ok: false, state: "UNKNOWN", retryable: false, status: 0, error: STALLED_ERROR };
+      return { ok: false, state: "FAILED", retryable: false, error: redactError(job.failedReason || "Queue job failed; inspect before retrying.") };
+    }
     const result = await job.waitUntilFinished(events) as DeliveryResult;
     if (await openCircuit(producerRedis, identity, providerId)) await queue.pause();
     return result;
@@ -731,10 +768,10 @@ function getQueue(sender: DeliveryTransport, options: EmailQueueOptions) {
   return { identity, queue };
 }
 
-function stateFromQueue(queueState: string, result?: DeliveryResult): DeliveryState {
+function stateFromQueue(queueState: string, result?: DeliveryResult, failedReason?: string): DeliveryState {
   if (result?.state) return result.state;
   if (queueState === "completed") return result?.ok ? "PROVIDER_ACCEPTED" : result?.status === 0 ? "UNKNOWN" : "FAILED";
-  if (queueState === "failed") return "FAILED";
+  if (queueState === "failed") return stalledOut(failedReason) ? "UNKNOWN" : "FAILED";
   if (queueState === "active") return "PROCESSING";
   if (queueState === "delayed") return "DEFERRED";
   if (queueState === "waiting" || queueState === "paused" || queueState === "prioritized") return "QUEUED";
@@ -818,7 +855,7 @@ export async function queueEmail(
     }
     const queueState = await job.getState();
     const result = queueState === "completed" ? job.returnvalue as DeliveryResult : undefined;
-    return { id: job.id ?? id, state: stateFromQueue(queueState, result), queueState, ...(result ? { result } : {}), ...(job.failedReason ? { error: redactError(job.failedReason) } : {}), timestamp: job.timestamp };
+    return { id: job.id ?? id, state: stateFromQueue(queueState, result, job.failedReason), queueState, ...(result ? { result } : {}), ...(job.failedReason ? { error: redactError(job.failedReason) } : {}), timestamp: job.timestamp };
   } finally {
     await queue.close().catch(() => undefined);
     await redis.quit().catch(() => redis.disconnect());
@@ -850,7 +887,7 @@ export async function startEmailWorker(sender: DeliveryTransport, options: Email
   const worker = quiet(new Worker<EmailJobData, DeliveryResult>(
     name,
     (job) => processDeliveryJob(ctx, job),
-    { connection, concurrency: 1, limiter: { max: 1, duration: limits.minGapMs } },
+    { connection, concurrency: 1, limiter: { max: 1, duration: limits.minGapMs }, ...NEVER_RERUN_STALLED },
   ));
   worker.on("completed", (_job, result) => {
     if (result && (result.code === "SENDER_PAUSED" || providerCircuitDecision(result, sender, options.smtpHost))) void queue.pause().catch(() => undefined);
@@ -883,7 +920,7 @@ export async function getEmailStatus(sender: DeliveryTransport, id: string, opti
     if (!job) return undefined;
     const queueState = await job.getState();
     const result = queueState === "completed" ? job.returnvalue as DeliveryResult : undefined;
-    return { id: job.id ?? id, state: stateFromQueue(queueState, result), queueState, ...(result ? { result } : {}), ...(job.failedReason ? { error: job.failedReason } : {}), timestamp: job.timestamp };
+    return { id: job.id ?? id, state: stateFromQueue(queueState, result, job.failedReason), queueState, ...(result ? { result } : {}), ...(job.failedReason ? { error: job.failedReason } : {}), timestamp: job.timestamp };
   } finally { await queue.close().catch(() => undefined); }
 }
 
@@ -894,7 +931,7 @@ export async function listEmailJobs(sender: DeliveryTransport, options: EmailQue
     return await Promise.all(jobs.map(async (job) => {
       const queueState = await job.getState();
       const result = queueState === "completed" ? job.returnvalue as DeliveryResult : undefined;
-      return { id: job.id ?? "", state: stateFromQueue(queueState, result), queueState, ...(result ? { result } : {}), ...(job.failedReason ? { error: job.failedReason } : {}), timestamp: job.timestamp };
+      return { id: job.id ?? "", state: stateFromQueue(queueState, result, job.failedReason), queueState, ...(result ? { result } : {}), ...(job.failedReason ? { error: job.failedReason } : {}), timestamp: job.timestamp };
     }));
   } finally { await queue.close().catch(() => undefined); }
 }
@@ -928,6 +965,61 @@ export async function resumeEmailQueue(sender: DeliveryTransport, options: Email
   // Clears this identity's breaker AND the account-wide breaker for its provider credential.
   try { await redis.del(circuitKey(identity), providerCircuitKey(providerIdOf(sender, options))); await queue.resume(); }
   finally { await queue.close().catch(() => undefined); await redis.quit().catch(() => redis.disconnect()); }
+}
+
+export interface CompactReceiptsResult {
+  /** Queues found in Redis. */
+  queues: number;
+  /** Completed jobs looked at. */
+  scanned: number;
+  /** Delivered receipts whose body was removed (or would be, with `dryRun`). */
+  compacted: number;
+  /** Completed jobs left as they were: no body, or a state that can still be replayed. */
+  kept: number;
+}
+
+/**
+ * Removes the message body from delivered receipts already in Redis, in every
+ * email queue. For jobs that completed before 0.2.3, which kept the body for the
+ * whole 30-day receipt window. Needs no sender and no encryption key; changes
+ * nothing but `data` on completed, provider-accepted jobs. Safe to run again.
+ */
+export async function compactDeliveredReceipts(
+  options: Pick<EmailQueueOptions, "redisUrl">,
+  { batch = 200, dryRun = false }: { batch?: number; dryRun?: boolean } = {},
+): Promise<CompactReceiptsResult> {
+  const totals: CompactReceiptsResult = { queues: 0, scanned: 0, compacted: 0, kept: 0 };
+  const size = Math.max(1, Math.floor(batch));
+  const redis = connectRedis(options as EmailQueueOptions);
+  try {
+    const names = new Set<string>();
+    let cursor = "0";
+    do {
+      const [next, keys] = await redis.scan(cursor, "MATCH", "bull:profullstack-email-*:meta", "COUNT", 1000);
+      cursor = next;
+      for (const key of keys) names.add(key.slice("bull:".length, -":meta".length));
+    } while (cursor !== "0");
+    for (const name of names) {
+      totals.queues++;
+      const queue = quiet(new Queue<EmailJobData, DeliveryResult>(name, { connection: connectRedis(options as EmailQueueOptions) }));
+      try {
+        // Oldest first by index. Compacting never moves a job, so the index is stable;
+        // jobs that complete meanwhile land at the end and are already compact.
+        const total = await queue.getJobCountByTypes("completed");
+        for (let start = 0; start < total; start += size) {
+          const jobs = await queue.getJobs(["completed"], start, start + size - 1, true);
+          for (const job of jobs) {
+            if (!job) continue;
+            totals.scanned++;
+            if (!hasBody(job.data) || !providerAccepted(job.returnvalue)) { totals.kept++; continue; }
+            if (!dryRun) await job.updateData(receiptOnly(job.data));
+            totals.compacted++;
+          }
+        }
+      } finally { await queue.close().catch(() => undefined); }
+    }
+    return totals;
+  } finally { await redis.quit().catch(() => redis.disconnect()); }
 }
 
 export async function getProviderHealth(sender: DeliveryTransport, options: EmailQueueOptions): Promise<{ provider: string; sender: string; available: boolean; pausedReason?: string }> {
@@ -995,7 +1087,7 @@ export async function retryEmail(sender: DeliveryTransport, id: string, options:
   const record = await options.auditStore.get(id);
   if (!record) throw new Error(`No PostgreSQL delivery record exists for ${id}.`);
   const status = String(record.status);
-  if (status !== "UNKNOWN" && status !== "FAILED" && status !== "REJECTED") {
+  if (!REPLAYABLE_STATES.includes(status as DeliveryState)) {
     throw new Error(`Cannot replay a message in ${status} state.`);
   }
   if (!(await options.verifyProviderDidNotAccept(record))) {

@@ -1,11 +1,12 @@
 import { describe, expect, it } from "bun:test";
 import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
-import { Queue } from "bullmq";
+import { Queue, Worker } from "bullmq";
 import { Redis } from "ioredis";
 import {
   fibonacciBackoffMs,
   emailAuditSchema,
   PostgresEmailAuditStore,
+  compactDeliveredReceipts,
   createResendTransport,
   getEmailStatus,
   isGoogleSender,
@@ -560,6 +561,147 @@ if (testRedisUrl) {
       expect(second).toMatchObject({ ok: false, state: "SUPPRESSED", status: 403 });
       expect(calls).toBe(1);
       await resumeEmailQueue(sender, options);
+    });
+
+    /** The stored BullMQ job, as another process would read it. */
+    async function storedJob(sender: DeliveryTransport, message: QueuedMessage, kind: "bulk" | "transactional") {
+      const identity = queueIdentity(sender);
+      const name = `profullstack-email-${createHash("sha256").update(identity).digest("hex").slice(0, 32)}`;
+      const queue = new Queue(name, { connection: new Redis(testRedisUrl!, { maxRetriesPerRequest: null }) });
+      return { queue, job: await queue.getJob(mailJobId(identity, message, kind)) };
+    }
+
+    it("keeps the receipt of a delivered message but not its body", async () => {
+      const fake = fakeSender();
+      const options = { redisUrl: testRedisUrl!, encryptionKey: randomBytes(32).toString("base64") };
+      const message: QueuedMessage = {
+        from: fake.sender.from,
+        to: [`body-${randomUUID()}@example.test`],
+        subject: "Receipt test",
+        text: "x".repeat(20_000),
+        dedupeKey: `receipt:${randomUUID()}`,
+      };
+      const first = await queuedDelivery(fake.sender, message, "transactional", options);
+      expect(first).toMatchObject({ ok: true, state: "PROVIDER_ACCEPTED" });
+
+      const { queue, job } = await storedJob(fake.sender, message, "transactional");
+      try {
+        expect(await job?.getState()).toBe("completed");
+        expect(job?.data.message).toBeUndefined();
+        expect(job?.data.encryptedMessage).toBeUndefined();
+        expect(job?.data.kind).toBe("transactional");
+        expect(Array.isArray(job?.data.quotaKeys)).toBe(true);
+        expect(JSON.stringify(job?.data).length).toBeLessThan(2_000);
+        expect(job?.returnvalue).toMatchObject({ ok: true, state: "PROVIDER_ACCEPTED" });
+      } finally { await queue.close(); }
+
+      // The receipt still answers a repeat of the same request, without a second send.
+      expect(await queuedDelivery(fake.sender, message, "transactional", options)).toEqual(first);
+      expect(fake.calls).toBe(1);
+    });
+
+    it("keeps the body of a failed message, which may still be replayed", async () => {
+      const from = `queue-test-${randomUUID()}@example.test`;
+      const sender: DeliveryTransport = {
+        id: `failing-${randomUUID()}`,
+        type: "resend",
+        from,
+        async send() { return { ok: false, status: 500, error: "provider exploded" }; },
+      };
+      const message: QueuedMessage = {
+        from,
+        to: [`failed-${randomUUID()}@example.test`],
+        subject: "Failure test",
+        text: "keep me for a replay",
+        dedupeKey: `failure:${randomUUID()}`,
+      };
+      const result = await queuedDelivery(sender, message, "transactional", { redisUrl: testRedisUrl! });
+      expect(result.ok).toBe(false);
+      expect(["FAILED", "REJECTED", "UNKNOWN"]).toContain(String(result.state));
+
+      const { queue, job } = await storedJob(sender, message, "transactional");
+      try {
+        expect(job?.data.message?.text).toBe("keep me for a replay");
+      } finally { await queue.close(); }
+    });
+
+    it("never re-runs a job whose worker died mid-send, and reports it as uncertain", async () => {
+      const fake = fakeSender();
+      const options = { redisUrl: testRedisUrl! };
+      const running = await startEmailWorker(fake.sender, options);
+      try { expect(running.worker.opts.maxStalledCount).toBe(0); } finally { await running.close(); }
+
+      const message: QueuedMessage = {
+        from: fake.sender.from,
+        to: [`stalled-${randomUUID()}@example.test`],
+        subject: "Stalled test",
+        text: "may or may not have left",
+        dedupeKey: `stalled:${randomUUID()}`,
+      };
+      const identity = queueIdentity(fake.sender);
+      const name = `profullstack-email-${createHash("sha256").update(identity).digest("hex").slice(0, 32)}`;
+      const id = mailJobId(identity, message, "transactional");
+      const queue = new Queue(name, { connection: new Redis(testRedisUrl!, { maxRetriesPerRequest: null }) });
+      const dying = new Worker(name, undefined, { connection: new Redis(testRedisUrl!, { maxRetriesPerRequest: null }) });
+      try {
+        // What BullMQ leaves behind when a worker dies with the job in hand and maxStalledCount is 0.
+        await queue.add("deliver", { message, kind: "transactional" }, { jobId: id, attempts: 1, removeOnFail: false });
+        const token = randomUUID();
+        const taken = await dying.getNextJob(token);
+        expect(taken?.id).toBe(id);
+        await taken!.moveToFailed(new Error("job stalled more than allowable limit"), token, false);
+
+        expect(await getEmailStatus(fake.sender, id, options)).toMatchObject({ state: "UNKNOWN", queueState: "failed" });
+        const repeat = await queuedDelivery(fake.sender, message, "transactional", options);
+        expect(repeat).toMatchObject({ ok: false, state: "UNKNOWN", retryable: false, status: 0 });
+        expect(fake.calls).toBe(0);
+      } finally { await dying.close(); await queue.close(); }
+    });
+
+    it("compacts delivered receipts written by an older release, and only those", async () => {
+      const fake = fakeSender();
+      const options = { redisUrl: testRedisUrl! };
+      const message: QueuedMessage = {
+        from: fake.sender.from,
+        to: [`old-${randomUUID()}@example.test`],
+        subject: "Old receipt",
+        text: "delivered before 0.2.3",
+        dedupeKey: `old:${randomUUID()}`,
+      };
+      const first = await queuedDelivery(fake.sender, message, "transactional", options);
+      expect(first.ok).toBe(true);
+
+      // Put the body back the way 0.2.2 left it, and make a second, failed job to leave alone.
+      const delivered = await storedJob(fake.sender, message, "transactional");
+      await delivered.job!.updateData({ ...delivered.job!.data, message });
+      const failingFrom = `queue-test-${randomUUID()}@example.test`;
+      const failing: DeliveryTransport = { id: `failing-${randomUUID()}`, type: "resend", from: failingFrom, async send() { return { ok: false, status: 500, error: "nope" }; } };
+      const failedMessage: QueuedMessage = { from: failingFrom, to: [`f-${randomUUID()}@example.test`], subject: "s", text: "still here", dedupeKey: `f:${randomUUID()}` };
+      await queuedDelivery(failing, failedMessage, "transactional", options);
+
+      try {
+        const dry = await compactDeliveredReceipts(options, { dryRun: true });
+        expect(dry.compacted).toBeGreaterThanOrEqual(1);
+        expect((await delivered.queue.getJob(delivered.job!.id!))?.data.message).toBeDefined();
+
+        const run = await compactDeliveredReceipts(options, { batch: 3 });
+        expect(run.queues).toBeGreaterThanOrEqual(2);
+        expect(run.compacted).toBeGreaterThanOrEqual(1);
+        expect(run.scanned).toBe(run.compacted + run.kept);
+        const after = await delivered.queue.getJob(delivered.job!.id!);
+        expect(after?.data.message).toBeUndefined();
+        expect(after?.data.kind).toBe("transactional");
+        expect(after?.returnvalue).toMatchObject({ ok: true, state: "PROVIDER_ACCEPTED" });
+        expect(await after?.getState()).toBe("completed");
+
+        const failedJob = await storedJob(failing, failedMessage, "transactional");
+        try { expect(failedJob.job?.data.message?.text).toBe("still here"); } finally { await failedJob.queue.close(); }
+
+        // Nothing left to do: the same receipts are not rewritten.
+        expect((await compactDeliveredReceipts(options)).compacted).toBe(0);
+        expect(await queuedDelivery(fake.sender, message, "transactional", options)).toEqual(first);
+        expect(fake.calls).toBe(1);
+      } finally { await delivered.queue.close(); }
     });
   });
 }

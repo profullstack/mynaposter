@@ -168,7 +168,25 @@ Set `EMAIL_QUEUE_BLOCKED_SENDERS=ettinger@gmail.com` on any confirmed MyNaPoster
 
 ## Operational API
 
-The package exports `queueEmail`, `queuedDelivery`, `getEmailStatus`, `cancelEmail`, `listEmailJobs`, `pauseEmailQueue`, `resumeEmailQueue`, `getProviderHealth`, `getQuotaUsage`, `startEmailWorker`, `processResendWebhook`, `createResendTransport`, `createSmtpTransport`, `suppress`, `getSuppression`, `handleUnsubscribe`, `emailQueueConfigProblems`, `assertEmailQueueConfig`, and `redactError`.
+The package exports `queueEmail`, `queuedDelivery`, `getEmailStatus`, `cancelEmail`, `listEmailJobs`, `pauseEmailQueue`, `resumeEmailQueue`, `getProviderHealth`, `getQuotaUsage`, `compactDeliveredReceipts`, `startEmailWorker`, `processResendWebhook`, `createResendTransport`, `createSmtpTransport`, `suppress`, `getSuppression`, `handleUnsubscribe`, `emailQueueConfigProblems`, `assertEmailQueueConfig`, and `redactError`.
+
+## Receipts and Redis memory (0.2.3)
+
+A completed job stays in Redis for 30 days as the idempotency receipt. Until 0.2.2 it also kept the whole message (about 40 KB each with an HTML body), so a few thousand sends a day filled a 1 GiB Redis in a week and it restart-looped. Since 0.2.3:
+
+- When the provider accepts a message, the worker removes the body from the job and keeps the receipt (`returnvalue`, `kind`, quota keys). A repeat of the same request still gets the same receipt and is not sent again.
+- A job that ends `FAILED`, `REJECTED` or `UNKNOWN` keeps its body, because `retryEmail()` reads it for an audited replay.
+- `compactDeliveredReceipts({ redisUrl }, { dryRun?, batch? })` removes the body from delivered receipts that an older release left behind, in every `profullstack-email-*` queue. It needs no sender and no encryption key, and is safe to run again. Run it once after upgrading:
+
+```sh
+EMAIL_QUEUE_REDIS_URL=redis://… bun -e 'import { compactDeliveredReceipts as c } from "@profullstack/email-queue"; console.log(await c({ redisUrl: process.env.EMAIL_QUEUE_REDIS_URL }))'
+```
+
+Redis frees the memory as each job is rewritten; give it a moment before reading `used_memory`.
+
+### A worker that dies mid-send (0.2.3)
+
+When Redis or the process goes away while a worker holds a job, the message may already be with the provider. BullMQ's default puts such a "stalled" job back in the queue once, which sends it a second time. Workers now run with `maxStalledCount: 0`: the job is failed instead, `getEmailStatus()` and `queuedDelivery()` report it as `UNKNOWN`, and nothing is sent again until a person has checked the provider (`retryEmail()`).
 
 ## Upgrading to 0.2.0
 
