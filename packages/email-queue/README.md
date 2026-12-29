@@ -184,6 +184,10 @@ EMAIL_QUEUE_REDIS_URL=redis://… bun -e 'import { compactDeliveredReceipts as c
 
 Redis frees the memory as each job is rewritten; give it a moment before reading `used_memory`.
 
+### A worker that dies mid-send (0.2.3)
+
+When Redis or the process goes away while a worker holds a job, the message may already be with the provider. BullMQ's default puts such a "stalled" job back in the queue once, which sends it a second time. Workers now run with `maxStalledCount: 0`: the job is failed instead, `getEmailStatus()` and `queuedDelivery()` report it as `UNKNOWN`, and nothing is sent again until a person has checked the provider (`retryEmail()`).
+
 ## Upgrading to 0.2.0
 
 - `EmailAuditStore` implementations must add `suppress(entry)` and `getSuppression(recipient)`; `isSuppressed(provider, recipient)` is deprecated and optional (the provider argument is ignored). Run `migrate()` once to create and backfill `email_queue_recipient_suppressions`; the old per-provider table is kept for history.

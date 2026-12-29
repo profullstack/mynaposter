@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
-import { Queue } from "bullmq";
+import { Queue, Worker } from "bullmq";
 import { Redis } from "ioredis";
 import {
   fibonacciBackoffMs,
@@ -623,6 +623,39 @@ if (testRedisUrl) {
       try {
         expect(job?.data.message?.text).toBe("keep me for a replay");
       } finally { await queue.close(); }
+    });
+
+    it("never re-runs a job whose worker died mid-send, and reports it as uncertain", async () => {
+      const fake = fakeSender();
+      const options = { redisUrl: testRedisUrl! };
+      const running = await startEmailWorker(fake.sender, options);
+      try { expect(running.worker.opts.maxStalledCount).toBe(0); } finally { await running.close(); }
+
+      const message: QueuedMessage = {
+        from: fake.sender.from,
+        to: [`stalled-${randomUUID()}@example.test`],
+        subject: "Stalled test",
+        text: "may or may not have left",
+        dedupeKey: `stalled:${randomUUID()}`,
+      };
+      const identity = queueIdentity(fake.sender);
+      const name = `profullstack-email-${createHash("sha256").update(identity).digest("hex").slice(0, 32)}`;
+      const id = mailJobId(identity, message, "transactional");
+      const queue = new Queue(name, { connection: new Redis(testRedisUrl!, { maxRetriesPerRequest: null }) });
+      const dying = new Worker(name, undefined, { connection: new Redis(testRedisUrl!, { maxRetriesPerRequest: null }) });
+      try {
+        // What BullMQ leaves behind when a worker dies with the job in hand and maxStalledCount is 0.
+        await queue.add("deliver", { message, kind: "transactional" }, { jobId: id, attempts: 1, removeOnFail: false });
+        const token = randomUUID();
+        const taken = await dying.getNextJob(token);
+        expect(taken?.id).toBe(id);
+        await taken!.moveToFailed(new Error("job stalled more than allowable limit"), token, false);
+
+        expect(await getEmailStatus(fake.sender, id, options)).toMatchObject({ state: "UNKNOWN", queueState: "failed" });
+        const repeat = await queuedDelivery(fake.sender, message, "transactional", options);
+        expect(repeat).toMatchObject({ ok: false, state: "UNKNOWN", retryable: false, status: 0 });
+        expect(fake.calls).toBe(0);
+      } finally { await dying.close(); await queue.close(); }
     });
 
     it("compacts delivered receipts written by an older release, and only those", async () => {
