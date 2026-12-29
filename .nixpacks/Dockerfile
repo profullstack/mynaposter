@@ -18,13 +18,21 @@ ENV CI=$CI NIXPACKS_METADATA=$NIXPACKS_METADATA NIXPACKS_NODE_VERSION=$NIXPACKS_
 ENV NIXPACKS_PATH=/app/node_modules/.bin:$NIXPACKS_PATH
 COPY . /app/.
 RUN --mount=type=cache,id=DqbfP9Wmyh0-/root/bun,target=/root/.bun npm install -g corepack@0.36.0 && corepack enable
-RUN --mount=type=cache,id=DqbfP9Wmyh0-/root/bun,target=/root/.bun bun i --no-save
+# bun is the version package.json's packageManager names, not the one in the nix
+# pin. The pin's bun 1.3.0 cannot read bun.lock (lockfileVersion 2): it printed
+# "Unknown lockfile version ... Ignoring lockfile" and every deploy resolved the
+# whole dependency tree fresh. --frozen-lockfile makes a lockfile the image
+# cannot honour a failed build instead of a silent one.
+RUN npm install --global --prefix /opt/bun "bun@$(node -p "require('./package.json').packageManager.split('@')[1]")" \
+ && ln -sf /opt/bun/bin/bun /usr/local/bin/bun \
+ && /usr/local/bin/bun --version
+RUN --mount=type=cache,id=DqbfP9Wmyh0-/root/bun,target=/root/.bun /usr/local/bin/bun install --frozen-lockfile
 
 # build phase
 # noop
 
 
-RUN printf '\nPATH=/app/node_modules/.bin:$PATH' >> /root/.profile
+RUN printf '\nPATH=/app/node_modules/.bin:/usr/local/bin:$PATH' >> /root/.profile
 
 
 # start
