@@ -26,6 +26,11 @@ RUN --mount=type=cache,id=DqbfP9Wmyh0-/root/bun,target=/root/.bun npm install -g
 RUN npm install --global --prefix /opt/bun "bun@$(node -p "require('./package.json').packageManager.split('@')[1]")" \
  && ln -sf /opt/bun/bin/bun /usr/local/bin/bun \
  && /usr/local/bin/bun --version
+# The base image's PATH is only the nix profile and /usr/bin. /root/.profile below adds
+# /usr/local/bin for the login-shell CMD, but `docker exec` and the compose health check
+# (CMD bun -e ...) never read it, so without this they fail with "bun: not found".
+ENV PATH=/usr/local/bin:$PATH
+RUN ["bun", "--version"]
 RUN --mount=type=cache,id=DqbfP9Wmyh0-/root/bun,target=/root/.bun /usr/local/bin/bun install --frozen-lockfile
 
 # build phase
