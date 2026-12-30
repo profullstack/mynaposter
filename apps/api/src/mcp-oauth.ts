@@ -1,5 +1,5 @@
 /**
- * OAuth 2.1 for the hosted MCP server at mynaposter.com/api/mcp, so claude.ai
+ * OAuth 2.1 for the hosted MCP server at mynaposter.com/mcp, so claude.ai
  * connectors, ChatGPT apps and Claude Code can sign in without a pasted key.
  *
  * It extends the authorization server the CLI already uses (oauth.ts): the
@@ -15,7 +15,7 @@
  * A registered client's id starts with `mcpc_`, and so does the oauth_sessions
  * row its tokens hang off. cloud.whoami() refuses those tokens unless it is
  * asked on behalf of the MCP route, so a token a connector holds works on
- * /api/mcp and nowhere else in the API.
+ * /mcp and nowhere else in the API.
  */
 import { randomBytes } from "node:crypto";
 import { db } from "./db/index.ts";
@@ -29,12 +29,19 @@ export function siteOrigin(): string {
 }
 
 export const issuer = (origin = siteOrigin()) => origin;
-export const resourceUrl = (origin = siteOrigin()) => `${origin}/api/mcp`;
-export const resourceMetadataUrl = (origin = siteOrigin()) => `${origin}/.well-known/oauth-protected-resource`;
+export const MCP_PATH = "/mcp";
+/** The address before 2026-12-30. It still answers, as its own resource, for connectors added there. */
+export const LEGACY_MCP_PATH = "/api/mcp";
+type McpPath = typeof MCP_PATH | typeof LEGACY_MCP_PATH;
+/** Which address a request path belongs to: a client compares it with `resource`. */
+export const mcpPathOf = (path: string): McpPath => (path.includes(LEGACY_MCP_PATH) ? LEGACY_MCP_PATH : MCP_PATH);
 
-export function protectedResourceMetadata(origin = siteOrigin()) {
+export const resourceUrl = (origin = siteOrigin(), path: McpPath = MCP_PATH) => `${origin}${path}`;
+export const resourceMetadataUrl = (origin = siteOrigin(), path: McpPath = MCP_PATH) => `${origin}/.well-known/oauth-protected-resource${path}`;
+
+export function protectedResourceMetadata(origin = siteOrigin(), path: McpPath = MCP_PATH) {
   return {
-    resource: resourceUrl(origin),
+    resource: resourceUrl(origin, path),
     authorization_servers: [issuer(origin)],
     bearer_methods_supported: ["header"],
     scopes_supported: [SCOPE],
@@ -118,8 +125,8 @@ export function redirectUriMatches(registered: string[], asked: string): boolean
 export function resourceMatches(value: string): boolean {
   try {
     const u = new URL(value);
-    const r = new URL(resourceUrl());
-    return u.origin === r.origin && u.pathname.replace(/\/+$/, "") === r.pathname;
+    const path = u.pathname.replace(/\/+$/, "");
+    return u.origin === new URL(resourceUrl()).origin && (path === MCP_PATH || path === LEGACY_MCP_PATH);
   } catch {
     return false;
   }
@@ -217,8 +224,8 @@ export function isOperator(userId: string): boolean {
     .includes(userId.toLowerCase());
 }
 
-export function wwwAuthenticate(error?: "invalid_token"): string {
-  const parts = [`Bearer resource_metadata="${resourceMetadataUrl()}"`, `scope="${SCOPE}"`];
+export function wwwAuthenticate(error?: "invalid_token", path: McpPath = MCP_PATH): string {
+  const parts = [`Bearer resource_metadata="${resourceMetadataUrl(undefined, path)}"`, `scope="${SCOPE}"`];
   if (error) parts.push(`error="${error}"`, `error_description="The access token is invalid or expired"`);
   return parts.join(", ");
 }

@@ -97,7 +97,7 @@ export async function authenticatePassword(email: string, password: string): Pro
  *
  * A token issued to an MCP connector (its OAuth session's client_id starts
  * with mcpc_, see mcp-oauth.ts) only resolves when `mcp` is set, which only
- * the /api/mcp route does: a connector's token is not a key to the whole API.
+ * the /mcp route does: a connector's token is not a key to the whole API.
  */
 export async function whoami(token: string, { mcp = false }: { mcp?: boolean } = {}): Promise<CloudUser | null> {
   if (!token) return null;

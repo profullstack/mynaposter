@@ -29,7 +29,7 @@ import { handleMcpBody } from "./mcp.ts";
 import * as cloud from "./cloud.ts";
 import { sessionRoutes, sessionCookie, tokenFrom } from "./session.ts";
 import { oauthRoutes, CLI_CLIENT_ID, ACCESS_TOKEN_SECONDS, DEVICE_POLL_SECONDS } from "./oauth.ts";
-import { authorizationServerMetadata, CORS_HEADERS, isOperator, openidConfiguration, protectedResourceMetadata, wwwAuthenticate } from "./mcp-oauth.ts";
+import { authorizationServerMetadata, CORS_HEADERS, isOperator, LEGACY_MCP_PATH, MCP_PATH, mcpPathOf, openidConfiguration, protectedResourceMetadata, wwwAuthenticate } from "./mcp-oauth.ts";
 import * as passwordReset from "./password-reset.ts";
 import * as reshare from "./reshare.ts";
 import * as atproto from "./atproto.ts";
@@ -121,18 +121,18 @@ const guard =
  * connector knows to start OAuth. An OAuth user who is not one of the
  * instance's operators can list the tools but not run them.
  */
-app.options("/api/mcp", (context) => {
+for (const path of [MCP_PATH, LEGACY_MCP_PATH] as const) app.options(path, (context) => {
   for (const [key, value] of Object.entries(CORS_HEADERS)) context.header(key, value);
   return context.body(null, 204);
 });
 
-app.post("/api/mcp", async (context) => {
+for (const path of [MCP_PATH, LEGACY_MCP_PATH] as const) app.post(path, async (context) => {
   for (const [key, value] of Object.entries(CORS_HEADERS)) context.header(key, value);
   const expected = process.env.MYNA_API_TOKEN;
   const header = context.req.header("authorization") ?? "";
   const supplied = header.startsWith("Bearer ") ? header.slice(7).trim() : "";
   const challenge = (error?: "invalid_token") => {
-    context.header("www-authenticate", wwwAuthenticate(error));
+    context.header("www-authenticate", wwwAuthenticate(error, path));
     context.header("cache-control", "no-store");
     return context.json({ jsonrpc: "2.0", id: null, error: { code: -32001, message: error ? "Unauthorized: the access token is invalid or expired" : "Unauthorized: sign in with OAuth, or send the operator token as a Bearer" } }, 401);
   };
@@ -207,7 +207,7 @@ app.get("/", (context) =>
       "POST /v1/write",
       "GET  /v1/timeline/:target",
       "GET  /v1/search/:target?q=",
-      "POST /api/mcp",
+      "POST /mcp",
       "POST /v1/cloud/signup",
       "POST /v1/cloud/login",
       "POST /v1/cloud/session {email, password}   browser sign-in, HttpOnly cookie, reads only",
@@ -250,7 +250,7 @@ app.get("/", (context) =>
       "GET  /v1/webhooks/deliveries  GET /v1/webhooks/:id/deliveries  POST /v1/webhooks/deliveries/:id/retry",
       "POST /v1/events {events: [{type, data, subject?}]}   your myna reports post.published, post.failed, newsletter.sent",
     ],
-    mcp: { endpoint: "/api/mcp", transport: "streamable-http", tools: 11 },
+    mcp: { endpoint: "/mcp", transport: "streamable-http", tools: 11 },
   }),
 );
 
@@ -745,13 +745,13 @@ app.route("/v1/cloud", cloudRoutes);
  * Discovery. The site forwards its own /.well-known/oauth-* and
  * openid-configuration here unchanged (apps/web/src/proxy.ts), and the old
  * mynaposter.com/api/.well-known/oauth-authorization-server still answers.
- * The path-suffixed forms (…/oauth-protected-resource/api/mcp, RFC 9728 §3.1,
+ * The path-suffixed forms (…/oauth-protected-resource/mcp, RFC 9728 §3.1,
  * and …/oauth-authorization-server/api, the old issuer) answer the same.
  */
-const discovery = (body: () => object) => (context: { header(name: string, value: string): void; json(body: unknown): Response }) => {
+const discovery = (body: (path: string) => object) => (context: { req: { path: string }; header(name: string, value: string): void; json(body: unknown): Response }) => {
   for (const [key, value] of Object.entries(CORS_HEADERS)) context.header(key, value);
   context.header("cache-control", "public, max-age=3600");
-  return context.json(body());
+  return context.json(body(context.req.path));
 };
 const asMetadata = () => ({
   ...authorizationServerMetadata(),
@@ -759,12 +759,12 @@ const asMetadata = () => ({
   access_token_lifetime: ACCESS_TOKEN_SECONDS,
   device_poll_interval: DEVICE_POLL_SECONDS,
 });
-app.get("/.well-known/oauth-authorization-server", discovery(asMetadata));
-app.get("/.well-known/oauth-authorization-server/*", discovery(asMetadata));
-app.get("/.well-known/openid-configuration", discovery(openidConfiguration));
-app.get("/.well-known/openid-configuration/*", discovery(openidConfiguration));
-app.get("/.well-known/oauth-protected-resource", discovery(protectedResourceMetadata));
-app.get("/.well-known/oauth-protected-resource/*", discovery(protectedResourceMetadata));
+app.get("/.well-known/oauth-authorization-server", discovery(() => asMetadata()));
+app.get("/.well-known/oauth-authorization-server/*", discovery(() => asMetadata()));
+app.get("/.well-known/openid-configuration", discovery(() => openidConfiguration()));
+app.get("/.well-known/openid-configuration/*", discovery(() => openidConfiguration()));
+app.get("/.well-known/oauth-protected-resource", discovery((path) => protectedResourceMetadata(undefined, mcpPathOf(path))));
+app.get("/.well-known/oauth-protected-resource/*", discovery((path) => protectedResourceMetadata(undefined, mcpPathOf(path))));
 // OpenAI's domain check for the ChatGPT plugin: the token the platform shows, set as
 // MYNA_OPENAI_APPS_CHALLENGE. The site forwards this path here (apps/web/src/proxy.ts).
 app.get("/.well-known/openai-apps-challenge", (context) => {

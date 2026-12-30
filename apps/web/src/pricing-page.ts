@@ -5,7 +5,7 @@
  */
 import { shell } from "./legal-pages.ts";
 
-export const MCP_URL = "https://mynaposter.com/api/mcp";
+export const MCP_URL = "https://mynaposter.com/mcp";
 
 export function renderPricingPage(free = 100): string {
   const body = `

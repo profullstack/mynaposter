@@ -1,6 +1,6 @@
 {
   "openmcp": "0.1",
-  "mcp": "https://mynaposter.com/api/mcp",
+  "mcp": "https://mynaposter.com/mcp",
   "name": "myna",
   "description": "Post to every social network, blog and ad network from one place.",
   "url": "https://mynaposter.com",

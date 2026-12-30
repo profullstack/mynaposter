@@ -5,7 +5,7 @@
  * one with the domain. Anything under /api is handed to the API over the
  * project's private network with the prefix taken off, so
  * mynaposter.com/api/v1/accounts is the API's /v1/accounts and
- * mynaposter.com/api/mcp is its /api/mcp. One host, one certificate, no CORS
+ * mynaposter.com/api/v1/... is /v1/.... The MCP server is mynaposter.com/mcp. One host, one certificate, no CORS
  * and no second DNS record to keep alive.
  */
 
@@ -32,6 +32,8 @@ const OAUTH_DISCOVERY = /^\/\.well-known\/(oauth-protected-resource|oauth-author
 
 export function apiPath(pathname: string): string | null {
   if (OAUTH_DISCOVERY.test(pathname)) return pathname;
+  // The MCP server's public address. A trailing slash is forgiven.
+  if (pathname === "/mcp" || pathname === "/mcp/") return "/mcp";
   // Myna Studio's API sits under the studio's own prefix, /studio/api/*, so a
   // host that proxies only /studio/* (crawlproof.com) reaches it too.
   if (pathname === "/studio/api" || pathname.startsWith("/studio/api/")) return `/v1/studio${pathname.slice("/studio/api".length) || "/"}`;
@@ -42,8 +44,8 @@ export function apiPath(pathname: string): string | null {
   if (pathname !== "/api" && !pathname.startsWith("/api/")) return null;
   if (SITE_CALLBACK.test(pathname)) return null;
   const rest = pathname.slice("/api".length) || "/";
-  // The API's own MCP door is /api/mcp, so /api/mcp on the site means that,
-  // and so does /api/api/mcp, which is what a client with server=/api builds.
+  // The MCP address before 2026-12-30, kept for connectors added there; so is
+  //  /api/api/mcp, which is what a client with server=/api builds.
   if (rest === "/mcp" || rest === "/mcp/") return "/api/mcp";
   return rest;
 }

@@ -265,7 +265,7 @@ myna follow bluesky https://bsky.app/profile/mary.my.id/follows   # everyone mar
 myna follow bluesky https://bsky.app/profile/mary.my.id/followers --outreachgraph   # her followers, each handed to OutreachGraph
 ```
 
-An update goes through the board's own MCP endpoint (`/api/mcp`, its
+An update goes through the board's own MCP endpoint (`/mcp`, its
 `post_update` tool, the same bearer token the device flow handed over), which is
 the door an agent uses; a board too old to have one is answered over REST, and
 `MYNA_AGENTICJOBS_TRANSPORT=rest` picks REST outright. The same update is one
@@ -697,7 +697,7 @@ turn a stray thought into a product submission.
 the endpoints myna knows; anything else is a URL:
 
 ```bash
-myna directory add acme https://acme.example/api/mcp
+myna directory add acme https://acme.example/mcp
 myna directory login acme          # paste the key that directory issued you
 myna directory acme https://example.com
 myna directory tools acme          # what that server actually offers
@@ -1321,7 +1321,7 @@ Newsletter tab and `/newsletter` (write the issue in the compose box, then
 `/newsletter new <list> <subject>`, `dry`, `test`, `send`); the desktop app's
 Newsletter view (write, test, send, subscribe, import a CSV); the local
 dashboard (`myna dashboard`), which shows each issue's deliveries and each
-list's size; and the MCP tools, over stdio or at mynaposter.com/api/mcp.
+list's size; and the MCP tools, over stdio or at mynaposter.com/mcp.
 
 ```bash
 myna config newsletter.address "Profullstack, Inc., 1 Main St, San Jose, CA 95112, USA"   # required
@@ -1616,13 +1616,13 @@ cannot be undone on every network, which its description says plainly;
 `myna_preview` is there to check the targets and the per-network tailoring
 first, and `myna_directory_preview` does the same for a listing.
 
-**Hosted, with OAuth.** The same tools answer at `https://mynaposter.com/api/mcp`
+**Hosted, with OAuth.** The same tools answer at `https://mynaposter.com/mcp`
 for clients that only have a URL (claude.ai connectors, ChatGPT apps, Claude
 Code's `/mcp`). Add the URL and the client signs in with OAuth 2.1: an
 unauthenticated request gets 401 with `WWW-Authenticate: Bearer resource_metadata=…`,
 the client registers itself (RFC 7591, public, PKCE S256), you sign in to myna
 cloud on the consent page, and it gets a 15-minute access token with a rotating
-refresh token. That token works on `/api/mcp` and nowhere else in the API. The
+refresh token. That token works on `/mcp` and nowhere else in the API. The
 tools act on the instance's connected accounts, so a signed-in account can list
 them but only the users in `MYNA_MCP_OPERATORS` (comma-separated `users.id`) can
 run them; the operator's `MYNA_API_TOKEN` still works as a Bearer, as before.
