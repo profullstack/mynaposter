@@ -6,7 +6,7 @@
  * removed. The screenshots are real frames rendered through hqtui's HTML
  * renderer, not mockups.
  */
-import { mkdirSync, writeFileSync, copyFileSync, existsSync, readdirSync, readFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, writeFileSync, copyFileSync, existsSync, readdirSync, readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { renderPrivacyPage, renderTermsPage } from "./legal-pages.ts";
 import { renderPricingPage } from "./pricing-page.ts";
@@ -20,7 +20,7 @@ import { renderConnectPage } from "./connect-page.ts";
 import { renderDashboardPage } from "./dashboard-page.ts";
 import { renderStudioPage } from "./studio-page.ts";
 import { versionAssets, hashFile } from "./asset-version.ts";
-import { footerHtml, descriptor } from "@profullstack/footer";
+import { footerHtml, latestTemplate, descriptor } from "@profullstack/footer";
 
 const root = join(fileURLToPath(new URL(".", import.meta.url)), "..");
 const out = join(root, "public");
@@ -61,8 +61,10 @@ const shot = (view: Parameters<typeof renderToHtml>[0], width: number, height: n
  * built.indie + pwamart badges, baked into the HTML (the ring verifier reads the
  * page and never runs script). The site is built when the container starts, so it
  * takes the @latest template from the CDN then (bundled copy if offline). The CSP
- * is style-src 'self', so css:false and the .pfs-footer rules live in site.css.
+ * is style-src 'self', so css:false, and the template's own rules are appended to
+ * site.css (and Studio's app.css) below, so a footer release brings its styles too.
  */
+const footerCss = (await latestTemplate()).css.replace(/html:has\(\[data-pfs-footer\]\) footer[^{}]*\{[^}]*\}/g, "");
 const SITE = "https://mynaposter.com/";
 const siteFooter = await footerHtml({
   site: SITE,
@@ -422,11 +424,7 @@ writeFileSync(join(out, "dashboard.html"), renderDashboardPage("/api", dashboard
 {
   const dir = join(out, "studio");
   mkdirSync(dir, { recursive: true });
-  const footerRules = readFileSync(join(root, "assets", "site.css"), "utf8")
-    .split("\n")
-    .filter((line) => line.startsWith(".pfs-footer"))
-    .join("\n");
-  writeFileSync(join(dir, "app.css"), `${readFileSync(join(root, "assets", "studio.css"), "utf8")}\n/* fleet footer (@profullstack/footer, css:false) */\n${footerRules}\n`);
+  writeFileSync(join(dir, "app.css"), `${readFileSync(join(root, "assets", "studio.css"), "utf8")}\n/* fleet footer (@profullstack/footer, css:false) */\n${footerCss}\n`);
   copyFileSync(join(root, "assets", "studio.js"), join(dir, "app.js"));
   copyFileSync(join(root, "assets", "brand", "myna-mark.svg"), join(dir, "mark.svg"));
   const studioFooter = async (site: string) =>
@@ -567,6 +565,7 @@ for (const asset of [
   const source = join(root, "assets", asset);
   if (existsSync(source)) copyFileSync(source, join(out, asset));
 }
+appendFileSync(join(out, "site.css"), `\n/* @profullstack/footer, from its template */\n${footerCss}\n`);
 
 // Every page's own CSS and JS get ?v=<hash>: the server marks them immutable
 // for a year, so an unversioned site.css or handoff.js would never update.
