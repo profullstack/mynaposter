@@ -56,7 +56,7 @@
       "name": "@profullstack/myna-web",
       "version": "0.8.4",
       "dependencies": {
-        "@profullstack/footer": "^0.7.12",
+        "@profullstack/footer": "^0.10.2",
         "@profullstack/hqtui": "^0.5.0",
         "@profullstack/myna-core": "workspace:*",
       },
@@ -267,7 +267,7 @@
 
     "@profullstack/emailer": ["@profullstack/emailer@1.0.3", "", {}, "sha512-VyAtCcfnSI6LOwJvWogCr3ZNmEsaZw+iuWrqnosLsdcKsbRyCrCmXigMNZJZEjlgYlR+lK//PwNPG+xtCFvWAw=="],
 
-    "@profullstack/footer": ["@profullstack/footer@0.7.12", "", { "peerDependencies": { "react": ">=18" }, "optionalPeers": ["react"], "bin": { "profullstack-footer": "bin/profullstack-footer.js" } }, "sha512-8znXokx2FVLgDl1052j2NudKA2Vnsr0YGLldkye17nAXlatH4roaQ4fCMjCkEyfDMo4YIy0reJ+YPqhIQ0EAhQ=="],
+    "@profullstack/footer": ["@profullstack/footer@0.10.2", "", { "peerDependencies": { "react": ">=18" }, "optionalPeers": ["react"], "bin": { "profullstack-footer": "bin/profullstack-footer.js" } }, "sha512-J+bUwsnGHnrosB6dD5gjZsBcxOp7/P93U6+YqHUKL0o+Wf/4fhid+hoFzMJEqu/zHlEc5j6PCE5imJhZs6y+VA=="],
 
     "@profullstack/form-guard": ["@profullstack/form-guard@0.1.1", "", {}, "sha512-RGLGfQhjq40f+JqEhSmsJnS0I5sFWjYdrYx4VYtkUqz8xvioN2yyR+6uFK0mnDAStKrYytlngg3meUsrChm/OQ=="],
 
