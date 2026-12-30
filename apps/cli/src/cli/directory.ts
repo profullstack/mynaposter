@@ -336,7 +336,7 @@ export async function runDirectory(positional: string[], flags: Flags): Promise<
       );
       out("");
       out("Any MCP server that can take a listing works, catalogued or not:");
-      out("  myna directory add <id> https://example.com/api/mcp");
+      out("  myna directory add <id> https://example.com/mcp");
       return 0;
     }
 

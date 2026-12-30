@@ -3,7 +3,7 @@
   "mcpServers": {
     "myna": {
       "type": "streamable-http",
-      "url": "https://mynaposter.com/api/mcp",
+      "url": "https://mynaposter.com/mcp",
       "extensions": {
         "com.openai": {
           "auth": {

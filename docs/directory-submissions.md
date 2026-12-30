@@ -1,6 +1,6 @@
 # myna in the Claude and ChatGPT directories
 
-Everything both submissions ask for, ready to paste. Server: `https://mynaposter.com/api/mcp`
+Everything both submissions ask for, ready to paste. Server: `https://mynaposter.com/mcp`
 (Streamable HTTP, OAuth 2.1 with DCR + PKCE S256, RFC 9728 protected-resource metadata,
 RFC 9207 `iss` on the authorization response). Every tool carries a title and
 readOnly/destructive/idempotent/openWorld annotations (`apps/api/src/hosted-mcp.ts`).
@@ -63,7 +63,7 @@ reviewer field (Claude: step 6 Additional notes; ChatGPT: test credentials).
 
 ## Claude Connectors Directory (claude.ai/directory/manage)
 
-1. Source: Add custom connector — Name `myna`, URL `https://mynaposter.com/api/mcp`, auth
+1. Source: Add custom connector — Name `myna`, URL `https://mynaposter.com/mcp`, auth
    Always required, OAuth, Register automatically (DCR). If the connector already exists,
    DELETE and re-add it so the tool list is fresh (the portal caches it).
 2. Content: 9 tools, all annotated. Self-test every tool in a claude.ai chat before ticking "self-tested".
@@ -83,7 +83,7 @@ reviewer field (Claude: step 6 Additional notes; ChatGPT: test credentials).
 Blocked until Anthony completes the Persona developer identity check (the Profullstack, Inc. org
 is verified; the developer identity is separate).
 
-- One MCP server per plugin: `https://mynaposter.com/api/mcp`, OAuth, no custom headers.
+- One MCP server per plugin: `https://mynaposter.com/mcp`, OAuth, no custom headers.
 - OAuth redirect `https://chatgpt.com/connector_platform_oauth_redirect`: accepted by DCR as is;
   `iss` is returned on the authorization response (`authorization_response_iss_parameter_supported`).
 - Domain verification: OpenAI gives a token during upload; serve it at

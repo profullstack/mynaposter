@@ -41,7 +41,7 @@ const call = (path: string, init: RequestInit = {}) => Promise.resolve(fetchApp(
 const json = (body: unknown, headers: Record<string, string> = {}): RequestInit => ({ method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) });
 const form = (body: Record<string, string>): RequestInit => ({ method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams(body).toString() });
 const rpc = (method: string, token?: string, params: Record<string, unknown> = {}) =>
-  call("/api/mcp", json({ jsonrpc: "2.0", id: 1, method, params }, token ? { authorization: `Bearer ${token}` } : {}));
+  call("/mcp", json({ jsonrpc: "2.0", id: 1, method, params }, token ? { authorization: `Bearer ${token}` } : {}));
 
 const pkce = () => {
   const verifier = randomBytes(32).toString("base64url");
@@ -59,7 +59,7 @@ async function register(redirect_uris: string[] = [CLAUDE, CHATGPT, "http://loca
 
 /** Walk the consent page as a browser would: GET, then POST the form with the flow cookie. */
 async function authorize(clientId: string, redirectUri: string, challenge: string, email: string, decision = "approve", extra: Record<string, string> = {}) {
-  const query = new URLSearchParams({ response_type: "code", client_id: clientId, redirect_uri: redirectUri, code_challenge: challenge, code_challenge_method: "S256", state: "st-123", scope: "mcp", resource: `${ORIGIN}/api/mcp`, ...extra });
+  const query = new URLSearchParams({ response_type: "code", client_id: clientId, redirect_uri: redirectUri, code_challenge: challenge, code_challenge_method: "S256", state: "st-123", scope: "mcp", resource: `${ORIGIN}/mcp`, ...extra });
   const page = await call(`/v1/oauth/authorize?${query}`);
   expect(page.status).toBe(200);
   const html = await page.text();
@@ -75,9 +75,9 @@ async function authorize(clientId: string, redirectUri: string, challenge: strin
 }
 
 it("serves the discovery documents MCP connectors read", async () => {
-  for (const path of ["/.well-known/oauth-protected-resource", "/.well-known/oauth-protected-resource/api/mcp"]) {
+  for (const path of ["/.well-known/oauth-protected-resource", "/.well-known/oauth-protected-resource/mcp"]) {
     const prm = (await (await call(path)).json()) as Record<string, unknown>;
-    expect(prm.resource).toBe(`${ORIGIN}/api/mcp`);
+    expect(prm.resource).toBe(`${ORIGIN}/mcp`);
     expect((prm.authorization_servers as string[])[0]).toBe(ORIGIN);
   }
   for (const path of ["/.well-known/oauth-authorization-server", "/.well-known/oauth-authorization-server/api", "/.well-known/openid-configuration"]) {
